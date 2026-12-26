@@ -9,10 +9,10 @@ const { data } = post.entry;
 const tags = data.tags ?? [];
 ---
 
-<a class="row" href={`/${post.slug}/`}>
-  <span class="date">{listDate(data.pubDate)}</span>
+<a class="row" href={`/${post.slug}/`} data-scramble-group>
+  <span class="date" data-pixel-scramble>{listDate(data.pubDate)}</span>
   <span class="row-body">
-    <span class="title">{data.title}</span>
+    <span class="title" data-pixel-scramble>{data.title}</span>
     <span class="meta">
       {tags.length > 0 ? `${tags.join(' · ')} · ` : ''}{post.readingMinutes} min read
     </span>

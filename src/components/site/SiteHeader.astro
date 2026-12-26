@@ -1,8 +1,17 @@
 ---
-// One page plus articles. The header is the way home and nothing else — the
-// only route to the article list is the `articles ↓` door in the window.
+// One page plus articles. Header carries the home link and top-right theme
+// switcher, synced with the terminal and article reading views.
 ---
 
 <header class="site-header">
-  <a class="brand" href="/">~/.file</a>
+  <a class="brand fx-caret" href="/" data-pixel-scramble>~/.file</a>
+  <button
+    type="button"
+    class="hdr-btn theme-btn"
+    id="theme-toggle-btn"
+    data-pixel-scramble
+    title="Switch color theme"
+  >
+    theme:matrix
+  </button>
 </header>

@@ -16,7 +16,7 @@ const { title, door, doorLabel = 'read →' } = Astro.props;
       <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
     </div>
     <span class="name" id="win-title">{title}</span>
-    {door && <a class="door" href={door}>{doorLabel}</a>}
+    {door && <a class="door" href={door} data-pixel-scramble>{doorLabel}</a>}
     <span class="stat" id="win-size">—</span>
   </div>
   <slot />

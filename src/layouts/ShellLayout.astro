@@ -6,6 +6,7 @@ import SiteHead from '../components/site/SiteHead.astro';
 import SiteHeader from '../components/site/SiteHeader.astro';
 import SiteFooter from '../components/site/SiteFooter.astro';
 import ThemeStyles from '../components/site/ThemeStyles.astro';
+import GridBackground from '../components/site/GridBackground.astro';
 
 type Props = { title?: string; description?: string };
 
@@ -19,6 +20,7 @@ const { title, description } = Astro.props;
     <ThemeStyles />
   </head>
   <body class="view-shell">
+    <GridBackground />
     <SiteHeader />
     <main class="frame is-shell">
       <slot />

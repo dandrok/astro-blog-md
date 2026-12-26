@@ -1,0 +1,57 @@
+---
+// Fixed full-viewport square grid with pointer-reactive pixel trail and
+// theme-transition bursts. Static lines are CSS; only active cells paint here.
+---
+
+<div class="grid-bg" aria-hidden="true">
+  <canvas class="grid-bg-canvas" id="grid-bg-canvas"></canvas>
+</div>
+
+<style is:global>
+  :root {
+    --grid-size: 12px;
+  }
+
+  .grid-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(
+        to right,
+        color-mix(in srgb, var(--line-soft) 65%, transparent) 1px,
+        transparent 1px
+      ),
+      linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--line-soft) 65%, transparent) 1px,
+        transparent 1px
+      );
+    background-size: var(--grid-size) var(--grid-size);
+    background-position: 0 0;
+  }
+
+  .grid-bg.is-bursting {
+    z-index: 20;
+  }
+
+  .grid-bg-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+
+<script>
+  import { mountGridTrail } from '../../lib/grid-trail';
+  import { mountPixelScramble } from '../../lib/pixel-scramble';
+  import { mountThemeControls } from '../../lib/theme-fx';
+
+  const canvas = document.getElementById('grid-bg-canvas');
+  const scrambler = mountPixelScramble();
+  if (canvas instanceof HTMLCanvasElement) {
+    const grid = mountGridTrail(canvas);
+    mountThemeControls(grid, scrambler);
+  }
+</script>

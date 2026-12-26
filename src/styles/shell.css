@@ -52,6 +52,19 @@
 
 #term { position: relative; flex: 1; min-height: 0; padding: 8px 10px 4px; }
 #term .xterm { height: 100%; }
+#term .term-fx-overlay {
+  position: absolute;
+  inset: 8px 10px 4px;
+  margin: 0;
+  padding: 0;
+  z-index: 4;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  white-space: pre;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+}
 
 /* Shown until the shell module has parsed; the boot text replaces it. */
 .term-skeleton {
