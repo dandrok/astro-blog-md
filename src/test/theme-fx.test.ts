@@ -16,6 +16,11 @@ describe('upsertThemeConfig', () => {
     expect(upsertThemeConfig(raw, 'nord')).toBe('# config\nfont=mono\ntheme=nord\n');
   });
 
+  it('preserves trailing spaces in retained prompt assignments while dropping trailing blank lines', () => {
+    const raw = 'theme=matrix\nprompt={user}@host:{path}$ \n\n';
+    expect(upsertThemeConfig(raw, 'amber')).toBe('prompt={user}@host:{path}$ \ntheme=amber\n');
+  });
+
   it('handles empty config text', () => {
     expect(upsertThemeConfig('', 'light')).toBe('theme=light\n');
   });

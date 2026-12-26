@@ -42,17 +42,16 @@ export function nextTheme(current: string | undefined): ThemeName {
  * rules and appends one authoritative `theme=<value>` line.
  */
 export function upsertThemeConfig(configText: string, theme: ThemeName): string {
-  const kept = configText
-    .split('\n')
-    .filter((line) => {
-      const trimmed = line.trimStart();
-      if (!trimmed || trimmed.startsWith('#')) return true;
-      const eq = trimmed.indexOf('=');
-      return eq < 0 || trimmed.slice(0, eq).trim() !== 'theme';
-    })
-    .join('\n')
-    .trimEnd();
-  return kept ? `${kept}\ntheme=${theme}\n` : `theme=${theme}\n`;
+  const kept = configText.split('\n').filter((line) => {
+    const trimmed = line.trimStart();
+    if (!trimmed || trimmed.startsWith('#')) return true;
+    const eq = trimmed.indexOf('=');
+    return eq < 0 || trimmed.slice(0, eq).trim() !== 'theme';
+  });
+  while (kept.length > 0 && kept[kept.length - 1].trim() === '') {
+    kept.pop();
+  }
+  return kept.length > 0 ? `${kept.join('\n')}\ntheme=${theme}\n` : `theme=${theme}\n`;
 }
 
 /**

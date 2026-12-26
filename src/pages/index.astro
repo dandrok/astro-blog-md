@@ -204,9 +204,8 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         return savedTheme() ?? themeForScheme(prefersLight() ? 'light' : 'dark');
       }
 
-      function applyTheme(configText: string, opts: { theme?: ThemeName; persist?: boolean } = {}) {
+      function commitTheme(configText: string, opts: { theme?: ThemeName; persist?: boolean } = {}) {
         themeSeq++;
-        cancelThemeTransition();
         const config = parseConfig(configText);
         const theme = opts.theme ?? config.theme;
         activeTheme = theme;
@@ -233,17 +232,21 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         term.refresh(0, term.rows - 1);
       }
 
+      function applyTheme(configText: string, opts: { theme?: ThemeName; persist?: boolean } = {}) {
+        cancelThemeTransition();
+        commitTheme(configText, opts);
+      }
+
       function applyThemeWithFx(configText: string, opts: { theme?: ThemeName; persist?: boolean } = {}) {
         const next = opts.theme ?? parseConfig(configText).theme;
         const seq = ++themeSeq;
         if (next === activeTheme) {
-          cancelThemeTransition();
           applyTheme(configText, opts);
           return;
         }
         transitionTheme(next, () => {
           if (seq !== themeSeq) return;
-          applyTheme(configText, opts);
+          commitTheme(configText, opts);
           animateTerminalBuffer();
         });
       }
@@ -840,7 +843,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         const nextConfig = upsertThemeConfig(currentConfig, theme);
         shell.fs.writeFile(CONFIG_PATH, nextConfig);
         if (theme !== activeTheme) {
-          applyTheme(nextConfig, { theme });
+          commitTheme(nextConfig, { theme });
         }
         animateTerminalBuffer();
       });
