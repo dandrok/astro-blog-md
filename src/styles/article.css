@@ -1,5 +1,13 @@
 /* Article page. Tokens come from site.css. */
 
+.view-article article {
+  padding: clamp(20px, 3.5vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  box-shadow: 0 24px 70px -24px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .article-head { margin-bottom: 32px; }
 .article-head > .shell-link { margin-bottom: 20px; }
 .article-head h1 {

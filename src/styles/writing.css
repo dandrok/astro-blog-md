@@ -1,6 +1,13 @@
 /* The article list: used by the main page. Tokens come from site.css. */
 
-.writing { margin-top: 56px; }
+.writing {
+  margin-top: 56px;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  box-shadow: 0 24px 70px -24px color-mix(in srgb, var(--accent) 12%, transparent);
+}
 
 .writing-head {
   display: flex;
