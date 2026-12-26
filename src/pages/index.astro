@@ -32,10 +32,10 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
 
     <div class="suggest" id="suggest">
       <span class="lead">start here</span>
-      <button type="button" data-run="ls ~/writing">ls ~/writing</button>
-      <button type="button" data-run="cat about.md">cat about.md</button>
-      <button type="button" data-run="help">help</button>
-      <button type="button" class="dismiss" id="suggest-hide">hide hints</button>
+      <button type="button" data-run="ls ~/writing" data-pixel-scramble>ls ~/writing</button>
+      <button type="button" data-run="cat about.md" data-pixel-scramble>cat about.md</button>
+      <button type="button" data-run="help" data-pixel-scramble>help</button>
+      <button type="button" class="dismiss" id="suggest-hide" data-pixel-scramble>hide hints</button>
     </div>
 
     <div class="editor-layer" id="editor-layer" aria-hidden="true">
@@ -72,6 +72,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       import '@xterm/xterm/css/xterm.css';
       import { createShell, type PostSeed, type Effect } from '../lib/terminal';
       import { THEME_NAMES, palette, parseConfig, themeForScheme, xtermTheme, type ThemeName } from '../lib/terminal/theme';
+      import { transitionTheme } from '../lib/theme-fx';
       import { actionFor, applyAction, createGame, render as renderGame, type DoomGame } from '../lib/terminal/doom';
       import { fg, style } from '../lib/terminal/format';
 
@@ -208,8 +209,8 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         activeTheme = theme;
         shell.env.PROMPT = config.prompt;
         // the palette is CSS-level, so articles pick it up too
+        document.documentElement.style.removeProperty('--accent');
         document.documentElement.dataset.theme = theme;
-        document.documentElement.style.setProperty('--accent', palette(theme).accent);
         if (opts.persist) {
           try {
             storage?.setItem(THEME_KEY, theme);
@@ -227,6 +228,18 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         term.options.fontSize = config.font === 'vt323' ? 18 : 14;
         fit.fit();
         term.refresh(0, term.rows - 1);
+      }
+
+      function applyThemeWithFx(configText: string, opts: { theme?: ThemeName; persist?: boolean } = {}) {
+        const next = opts.theme ?? parseConfig(configText).theme;
+        if (next === activeTheme) {
+          applyTheme(configText, opts);
+          return;
+        }
+        transitionTheme(next, () => {
+          applyTheme(configText, opts);
+          animateTerminalBuffer();
+        });
       }
 
       // ------------------------------------------------------------------ io
@@ -256,7 +269,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
             void openEditor(effect.path, effect.editor);
             break;
           case 'theme':
-            applyTheme(effect.config, { persist: true });
+            applyThemeWithFx(effect.config, { persist: true });
             break;
           case 'reset':
             try {
@@ -264,7 +277,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
             } catch {
               // nothing stored, nothing to drop
             }
-            applyTheme(shell.fs.read(CONFIG_PATH) ?? '', { theme: initialTheme() });
+            applyThemeWithFx(shell.fs.read(CONFIG_PATH) ?? '', { theme: initialTheme() });
             break;
           case 'play':
             startGame();
@@ -368,7 +381,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
             if (flag) flag.textContent = '';
           }, 2000);
         }
-        if (editingPath === CONFIG_PATH) applyTheme(text, { persist: true });
+        if (editingPath === CONFIG_PATH) applyThemeWithFx(text, { persist: true });
       }
 
       function closeEditor() {
@@ -739,6 +752,91 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
 
       const bootConfig = shell.fs.read(CONFIG_PATH) ?? '';
       applyTheme(bootConfig, { theme: initialTheme() });
+
+      // Keep xterm in sync when the top-right header control switches themes,
+      // and run a non-destructive top-to-bottom text decode over visible buffer rows.
+      const TERM_GLYPHS = '░▒▓█01$#@*';
+      let termOverlayRaf = 0;
+
+      function animateTerminalBuffer() {
+        if (editingPath || game || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const termHost = document.getElementById('term');
+        const screen = termHost?.querySelector<HTMLElement>('.xterm-screen');
+        if (!termHost || !screen) return;
+
+        if (termOverlayRaf !== 0) {
+          cancelAnimationFrame(termOverlayRaf);
+          termOverlayRaf = 0;
+        }
+        termHost.querySelector('.term-fx-overlay')?.remove();
+
+        const buf = term.buffer.active;
+        const lines: string[] = [];
+        for (let r = 0; r < term.rows; r++) {
+          lines.push(buf.getLine(buf.viewportY + r)?.translateToString(true) ?? '');
+        }
+        if (lines.every((l) => l.length === 0)) return;
+
+        const overlay = document.createElement('pre');
+        overlay.className = 'term-fx-overlay';
+        overlay.setAttribute('aria-hidden', 'true');
+        overlay.style.fontFamily = term.options.fontFamily ?? 'monospace';
+        overlay.style.fontSize = `${term.options.fontSize ?? 14}px`;
+        overlay.style.lineHeight = `${screen.clientHeight / Math.max(term.rows, 1)}px`;
+        termHost.appendChild(overlay);
+
+        const start = performance.now();
+        const rowDuration = 190;
+        const rowStagger = 12;
+        const totalDuration = rowDuration + lines.length * rowStagger;
+        let lastStep = -1;
+
+        const tick = (now: number) => {
+          const elapsed = now - start;
+          if (elapsed >= totalDuration) {
+            overlay.remove();
+            termOverlayRaf = 0;
+            return;
+          }
+          const step = Math.floor(elapsed / 36);
+          if (step !== lastStep) {
+            lastStep = step;
+            const out = lines.map((line, rowIdx) => {
+              const rowElapsed = elapsed - rowIdx * rowStagger;
+              if (rowElapsed <= 0 || rowElapsed >= rowDuration || line.length === 0) return line;
+              const locked = Math.floor((rowElapsed / rowDuration) * line.length);
+              let text = '';
+              for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (i < locked || ch === ' ') {
+                  text += ch;
+                } else {
+                  text += TERM_GLYPHS[Math.floor(Math.random() * TERM_GLYPHS.length)];
+                }
+              }
+              return text;
+            });
+            overlay.textContent = out.join('\n');
+          }
+          termOverlayRaf = requestAnimationFrame(tick);
+        };
+
+        termOverlayRaf = requestAnimationFrame(tick);
+      }
+
+      addEventListener('dotfile:theme-change', (event) => {
+        const theme = (event as CustomEvent<{ theme?: ThemeName }>).detail?.theme;
+        if (!theme) return;
+        const currentConfig = shell.fs.read(CONFIG_PATH) ?? '';
+        const nextConfig = /^theme=/m.test(currentConfig)
+          ? currentConfig.replace(/^theme=.*$/m, `theme=${theme}`)
+          : `${currentConfig.trimEnd()}\ntheme=${theme}\n`;
+        shell.fs.writeFile(CONFIG_PATH, nextConfig);
+        if (theme !== activeTheme) {
+          applyTheme(nextConfig, { theme });
+        }
+        animateTerminalBuffer();
+      });
 
       // while no theme is pinned, keep following the OS
       const scheme = matchMedia('(prefers-color-scheme: light)');
