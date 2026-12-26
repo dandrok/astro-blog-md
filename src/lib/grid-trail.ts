@@ -10,6 +10,7 @@ export type GridCell = {
 
 export type GridTrailHandle = {
   playPaint: (incomingTheme: string, onMidpoint?: () => void) => void;
+  cancelPaint: () => void;
   destroy: () => void;
 };
 
@@ -140,6 +141,7 @@ export function mountGridTrail(
   if (!context) {
     return {
       playPaint: (_t, onMidpoint) => onMidpoint?.(),
+      cancelPaint: () => {},
       destroy: () => {},
     };
   }
@@ -161,6 +163,7 @@ export function mountGridTrail(
   let height = 0;
   let rafId = 0;
   let midpointTimer = 0;
+  let pendingMidpoint: (() => void) | null = null;
   let lastCell: GridCell | null = null;
   let lastColor: Rgb | undefined;
 
@@ -199,6 +202,7 @@ export function mountGridTrail(
       window.clearTimeout(midpointTimer);
       midpointTimer = 0;
     }
+    pendingMidpoint = null;
     active.clear();
     burstCells = [];
     setBurstOverlay(false);
@@ -320,10 +324,23 @@ export function mountGridTrail(
     }
 
     if (midpointTimer !== 0) window.clearTimeout(midpointTimer);
+    pendingMidpoint = onMidpoint ?? null;
     midpointTimer = window.setTimeout(() => {
       midpointTimer = 0;
-      onMidpoint?.();
+      const cb = pendingMidpoint;
+      pendingMidpoint = null;
+      cb?.();
     }, 170);
+  };
+
+  const cancelPaint = () => {
+    if (midpointTimer !== 0) {
+      window.clearTimeout(midpointTimer);
+      midpointTimer = 0;
+    }
+    pendingMidpoint = null;
+    burstCells = [];
+    setBurstOverlay(false);
   };
 
   const onPointerMove = (event: PointerEvent) => {
@@ -353,7 +370,9 @@ export function mountGridTrail(
   const onMotionChange = (event: MediaQueryListEvent) => {
     reducedMotion = event.matches;
     if (reducedMotion) {
+      const pending = pendingMidpoint;
       clearTrail();
+      pending?.();
     } else {
       resize();
       syncPalette();
@@ -382,6 +401,7 @@ export function mountGridTrail(
 
   return {
     playPaint,
+    cancelPaint,
     destroy: () => {
       clearTrail();
       window.removeEventListener('resize', resize);

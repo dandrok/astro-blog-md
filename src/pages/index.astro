@@ -72,7 +72,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       import '@xterm/xterm/css/xterm.css';
       import { createShell, type PostSeed, type Effect } from '../lib/terminal';
       import { THEME_NAMES, palette, parseConfig, themeForScheme, xtermTheme, type ThemeName } from '../lib/terminal/theme';
-      import { transitionTheme } from '../lib/theme-fx';
+      import { cancelThemeTransition, transitionTheme, upsertThemeConfig } from '../lib/theme-fx';
       import { actionFor, applyAction, createGame, render as renderGame, type DoomGame } from '../lib/terminal/doom';
       import { fg, style } from '../lib/terminal/format';
 
@@ -185,6 +185,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       // ---------------------------------------------------------------- theme
 
       let activeTheme: ThemeName = 'matrix';
+      let themeSeq = 0;
 
       /** A theme the reader pinned explicitly, if any. */
       function savedTheme(): ThemeName | null {
@@ -204,6 +205,8 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       }
 
       function applyTheme(configText: string, opts: { theme?: ThemeName; persist?: boolean } = {}) {
+        themeSeq++;
+        cancelThemeTransition();
         const config = parseConfig(configText);
         const theme = opts.theme ?? config.theme;
         activeTheme = theme;
@@ -232,11 +235,14 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
 
       function applyThemeWithFx(configText: string, opts: { theme?: ThemeName; persist?: boolean } = {}) {
         const next = opts.theme ?? parseConfig(configText).theme;
+        const seq = ++themeSeq;
         if (next === activeTheme) {
+          cancelThemeTransition();
           applyTheme(configText, opts);
           return;
         }
         transitionTheme(next, () => {
+          if (seq !== themeSeq) return;
           applyTheme(configText, opts);
           animateTerminalBuffer();
         });
@@ -381,7 +387,10 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
             if (flag) flag.textContent = '';
           }, 2000);
         }
-        if (editingPath === CONFIG_PATH) applyThemeWithFx(text, { persist: true });
+        if (editingPath === CONFIG_PATH) {
+          shell.env.PROMPT = parseConfig(text).prompt;
+          applyThemeWithFx(text, { persist: true });
+        }
       }
 
       function closeEditor() {
@@ -828,9 +837,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         const theme = (event as CustomEvent<{ theme?: ThemeName }>).detail?.theme;
         if (!theme) return;
         const currentConfig = shell.fs.read(CONFIG_PATH) ?? '';
-        const nextConfig = /^theme=/m.test(currentConfig)
-          ? currentConfig.replace(/^theme=.*$/m, `theme=${theme}`)
-          : `${currentConfig.trimEnd()}\ntheme=${theme}\n`;
+        const nextConfig = upsertThemeConfig(currentConfig, theme);
         shell.fs.writeFile(CONFIG_PATH, nextConfig);
         if (theme !== activeTheme) {
           applyTheme(nextConfig, { theme });

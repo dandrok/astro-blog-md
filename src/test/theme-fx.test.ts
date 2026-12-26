@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { nextTheme, transitionTheme } from '../lib/theme-fx';
+import { cancelThemeTransition, nextTheme, transitionTheme, upsertThemeConfig } from '../lib/theme-fx';
 import { THEME_NAMES } from '../lib/terminal/theme';
 
 describe('nextTheme', () => {
@@ -10,9 +10,21 @@ describe('nextTheme', () => {
   });
 });
 
+describe('upsertThemeConfig', () => {
+  it('removes all whitespace-variant theme assignments and appends one authoritative line', () => {
+    const raw = '# config\n  theme = matrix\nfont=mono\ntheme=amber\n';
+    expect(upsertThemeConfig(raw, 'nord')).toBe('# config\nfont=mono\ntheme=nord\n');
+  });
+
+  it('handles empty config text', () => {
+    expect(upsertThemeConfig('', 'light')).toBe('theme=light\n');
+  });
+});
+
 describe('transitionTheme', () => {
   it('invokes the midpoint callback immediately when no runner is mounted', () => {
     const onMidpoint = vi.fn();
+    cancelThemeTransition();
     transitionTheme('nord', onMidpoint);
     expect(onMidpoint).toHaveBeenCalledTimes(1);
   });

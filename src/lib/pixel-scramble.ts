@@ -30,10 +30,56 @@ export type Scrambler = {
   destroy: () => void;
 };
 
+type SavedTextNode = {
+  node: Text;
+  text: string;
+};
+
+function collectTextNodes(el: Element): SavedTextNode[] {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodes: SavedTextNode[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    const text = current.nodeValue ?? '';
+    if (text.length > 0) {
+      nodes.push({ node: current as Text, text });
+    }
+    current = walker.nextNode();
+  }
+  return nodes;
+}
+
 export function createScrambler(durationMs = 220, stepMs = 36): Scrambler {
   const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const activeTimers = new Map<Element, number>();
   const delayedTimers = new Map<Element, number>();
+  const savedNodes = new WeakMap<Element, SavedTextNode[]>();
+
+  const restoreNodes = (el: Element) => {
+    const htmlEl = el as HTMLElement;
+    const nodes = savedNodes.get(el);
+    if (nodes) {
+      const override = htmlEl.dataset.scrambleOriginal;
+      if (override !== undefined && nodes.length === 1 && el.childElementCount === 0) {
+        nodes[0].node.nodeValue = override;
+      } else {
+        for (const entry of nodes) {
+          entry.node.nodeValue = entry.text;
+        }
+      }
+      savedNodes.delete(el);
+      delete htmlEl.dataset.scrambleOriginal;
+      return;
+    }
+
+    const original = htmlEl.dataset.scrambleOriginal;
+    if (original !== undefined) {
+      if (el.childElementCount === 0) {
+        el.textContent = original;
+      }
+      delete htmlEl.dataset.scrambleOriginal;
+    }
+  };
 
   const stop = (el: Element) => {
     const delayId = delayedTimers.get(el);
@@ -46,37 +92,43 @@ export function createScrambler(durationMs = 220, stepMs = 36): Scrambler {
       window.cancelAnimationFrame(rafId);
       activeTimers.delete(el);
     }
-    const htmlEl = el as HTMLElement;
-    const original = htmlEl.dataset.scrambleOriginal;
-    if (original !== undefined) {
-      el.textContent = original;
-      delete htmlEl.dataset.scrambleOriginal;
-    }
+    restoreNodes(el);
   };
 
   const startScramble = (el: Element) => {
     const htmlEl = el as HTMLElement;
-    const initial = el.textContent ?? '';
-    if (!initial) return;
-    htmlEl.dataset.scrambleOriginal = initial;
+    const nodes = collectTextNodes(el);
+    if (nodes.length === 0) return;
+
+    const pendingOverride = htmlEl.dataset.scrambleOriginal;
+    if (pendingOverride !== undefined && nodes.length === 1 && el.childElementCount === 0) {
+      nodes[0].text = pendingOverride;
+    } else if (el.childElementCount === 0 && nodes.length === 1) {
+      htmlEl.dataset.scrambleOriginal = nodes[0].text;
+    }
+    savedNodes.set(el, nodes);
 
     const start = performance.now();
     let lastStep = -1;
 
     const tick = (now: number) => {
-      const target = htmlEl.dataset.scrambleOriginal ?? initial;
       const elapsed = now - start;
       const progress = Math.min(1, elapsed / durationMs);
       const step = Math.floor(elapsed / stepMs);
       if (progress >= 1) {
-        el.textContent = target;
-        delete htmlEl.dataset.scrambleOriginal;
+        restoreNodes(el);
         activeTimers.delete(el);
         return;
       }
       if (step !== lastStep) {
         lastStep = step;
-        el.textContent = scrambleFrame(target, progress);
+        const override = htmlEl.dataset.scrambleOriginal;
+        if (override !== undefined && nodes.length === 1 && el.childElementCount === 0) {
+          nodes[0].text = override;
+        }
+        for (const entry of nodes) {
+          entry.node.nodeValue = scrambleFrame(entry.text, progress);
+        }
       }
       activeTimers.set(el, window.requestAnimationFrame(tick));
     };
@@ -85,8 +137,8 @@ export function createScrambler(durationMs = 220, stepMs = 36): Scrambler {
   };
 
   const trigger = (el: Element, delayMs = 0) => {
-    if (motionQuery.matches) return;
     stop(el);
+    if (motionQuery.matches) return;
     if (delayMs > 0) {
       const id = window.setTimeout(() => {
         delayedTimers.delete(el);

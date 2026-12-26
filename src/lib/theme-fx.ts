@@ -30,10 +30,36 @@ const CASCADE_SELECTOR = [
 
 type TransitionRunner = (incoming: ThemeName, onMidpoint: () => void) => void;
 let activeRunner: TransitionRunner | null = null;
+let activeCancel: (() => void) | null = null;
 
 export function nextTheme(current: string | undefined): ThemeName {
   const index = THEME_NAMES.indexOf((current ?? '') as ThemeName);
   return THEME_NAMES[(index + 1) % THEME_NAMES.length];
+}
+
+/**
+ * Strips all existing `theme` assignments matching `parseConfig`'s whitespace
+ * rules and appends one authoritative `theme=<value>` line.
+ */
+export function upsertThemeConfig(configText: string, theme: ThemeName): string {
+  const kept = configText
+    .split('\n')
+    .filter((line) => {
+      const trimmed = line.trimStart();
+      if (!trimmed || trimmed.startsWith('#')) return true;
+      const eq = trimmed.indexOf('=');
+      return eq < 0 || trimmed.slice(0, eq).trim() !== 'theme';
+    })
+    .join('\n')
+    .trimEnd();
+  return kept ? `${kept}\ntheme=${theme}\n` : `theme=${theme}\n`;
+}
+
+/**
+ * Cancels any pending paint transition and its midpoint callback.
+ */
+export function cancelThemeTransition(): void {
+  activeCancel?.();
 }
 
 /**
@@ -62,8 +88,11 @@ function applyThemeChoice(theme: ThemeName) {
 
 export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler): () => void {
   const themeBtn = document.getElementById('theme-toggle-btn');
+  let transitionSeq = 0;
+  let pendingTheme: ThemeName | null = null;
 
   const syncLabel = () => {
+    pendingTheme = null;
     if (!(themeBtn instanceof HTMLButtonElement)) return;
     const currentTheme = document.documentElement.dataset.theme || 'matrix';
     if (!themeBtn.dataset.scrambleOriginal) {
@@ -83,17 +112,29 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
     }
   };
 
+  activeCancel = () => {
+    transitionSeq++;
+    pendingTheme = null;
+    grid.cancelPaint();
+  };
+
   activeRunner = (incoming, onMidpoint) => {
+    const seq = ++transitionSeq;
+    pendingTheme = incoming;
     if (themeBtn instanceof HTMLButtonElement) {
       themeBtn.dataset.scrambleOriginal = `theme:${incoming}`;
       scrambler.trigger(themeBtn);
     }
     cascadeTextWave(260);
-    grid.playPaint(incoming, onMidpoint);
+    grid.playPaint(incoming, () => {
+      if (seq !== transitionSeq) return;
+      pendingTheme = null;
+      onMidpoint();
+    });
   };
 
   const onThemeClick = () => {
-    const current = document.documentElement.dataset.theme || 'matrix';
+    const current = pendingTheme ?? document.documentElement.dataset.theme ?? 'matrix';
     const incoming = nextTheme(current);
     transitionTheme(incoming, () => applyThemeChoice(incoming));
   };
@@ -109,6 +150,7 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
 
   return () => {
     activeRunner = null;
+    activeCancel = null;
     themeObserver.disconnect();
     themeBtn?.removeEventListener('click', onThemeClick);
   };
