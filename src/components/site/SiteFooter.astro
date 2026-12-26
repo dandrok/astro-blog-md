@@ -10,11 +10,18 @@ const links = [
 <footer class="site-footer">
   <div><span class="prompt">$</span> cat ~/.file/links</div>
   <div class="links">
-    {links.map((link) => <a href={link.href}>{link.label}</a>)}
+    {
+      links.map((link) => (
+        <a href={link.href} data-pixel-scramble>
+          {link.label}
+        </a>
+      ))
+    }
     <a
       href="#"
       id="email-link"
       class="email"
+      data-pixel-scramble
       data-u="pbagnpg"
       data-d="gurqbgsvyr"
       data-t="pbz">email=[protected]</a
@@ -34,9 +41,11 @@ const links = [
     const t = link.dataset.t;
     if (!u || !d || !t) return;
     const email = `${rot13(u)}@${rot13(d)}.${rot13(t)}`;
+    const decoded = `email=${email}`;
     const reveal = () => {
       link.href = `mailto:${email}`;
-      link.textContent = `email=${email}`;
+      link.textContent = decoded;
+      link.dataset.scrambleOriginal = decoded;
     };
     link.addEventListener('mouseenter', reveal, { once: true });
     link.addEventListener('focus', reveal, { once: true });

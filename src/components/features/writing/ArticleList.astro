@@ -28,7 +28,7 @@ const remaining = Math.max(0, posts.length - pageSize);
     }
   </ul>
 
-  <button type="button" class="more" data-writing-more hidden>
+  <button type="button" class="more" data-writing-more data-pixel-scramble hidden>
     load <span data-writing-count>{remaining}</span> more {remaining === 1 ? 'article' : 'articles'}
   </button>
   <p class="sr-only" data-writing-status aria-live="polite"></p>
