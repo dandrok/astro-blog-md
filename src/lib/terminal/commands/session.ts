@@ -2,9 +2,16 @@
 
 import { columns, humanSize, fg, style, table } from '../format';
 import { THEMES, THEME_NAMES, parseConfig } from '../theme';
-import type { Command, Ctx } from '../shell';
+import type { CmdResult, Command, Ctx } from '../shell';
 
 const CONFIG_PATH = '/home/dandrok/.config/site.conf';
+
+const HELP_GROUPS: { label: string; names: string[] }[] = [
+  { label: 'navigate & read', names: ['ls', 'cd', 'pwd', 'tree', 'cat', 'bat', 'head', 'tail', 'less', 'open'] },
+  { label: 'search & edit', names: ['grep', 'find', 'wc', 'sort', 'uniq', 'stat', 'du', 'vim', 'nvim', 'nano', 'touch', 'mkdir', 'cp', 'mv', 'rm'] },
+  { label: 'shell & theme', names: ['theme', 'source', 'hints', 'clear', 'history', 'export', 'env', 'echo', 'which', 'man', 'help', 'reset', 'exit'] },
+  { label: 'system & fun', names: ['whoami', 'id', 'uname', 'date', 'uptime', 'neofetch', 'github', 'mail', 'doom', 'matrix', 'donut', 'fortune', 'cowsay', 'sl', 'sudo'] },
+];
 
 export const help: Command = {
   name: 'help',
@@ -21,15 +28,37 @@ export const help: Command = {
     const nameWidth = 18;
     const summaryWidth = Math.max(24, columns() - nameWidth - 4);
     const clip = (text: string) => (text.length > summaryWidth ? `${text.slice(0, summaryWidth - 1)}…` : text);
-    const rows = [[fg.dim('command'), fg.dim('what it does')]];
-    for (const command of ctx.shell.allCommands()) {
-      rows.push([` ${fg.green(command.name.padEnd(nameWidth))}`, clip(command.summary)]);
+    const all = ctx.shell.allCommands();
+    const byName = new Map(all.map((cmd) => [cmd.name, cmd]));
+    const seen = new Set<string>();
+    const rows: string[][] = [];
+
+    for (const group of HELP_GROUPS) {
+      const entries = group.names
+        .map((name) => byName.get(name))
+        .filter((cmd): cmd is Command => cmd !== undefined);
+      if (!entries.length) continue;
+      if (rows.length) rows.push(['', '']);
+      rows.push([fg.dim(group.label), '']);
+      for (const command of entries) {
+        seen.add(command.name);
+        rows.push([` ${fg.green(command.name.padEnd(nameWidth))}`, clip(command.summary)]);
+      }
     }
-    rows.push(['', ''], [fg.dim('pipes, redirection and globs work:'), '']);
+
+    const extra = all.filter((cmd) => !seen.has(cmd.name));
+    if (extra.length) {
+      rows.push(['', ''], [fg.dim('other'), '']);
+      for (const command of extra) {
+        rows.push([` ${fg.green(command.name.padEnd(nameWidth))}`, clip(command.summary)]);
+      }
+    }
+
+    rows.push(['', ''], [fg.dim('chains, pipes & globs:'), '']);
+    rows.push([` ${fg.green('cd ~/writing && ls')}`, '']);
     rows.push([` ${fg.green('cat ~/writing/*.md | grep -i vite')}`, '']);
-    rows.push([` ${fg.green('ls -al > ~/listing.txt')}`, '']);
-    rows.push(['', ''], [fg.dim('tab'), 'completes commands and paths']);
-    rows.push([fg.dim('↑ ↓'), 'history · ' + fg.dim('ctrl-l') + ' clears · ' + fg.dim('ctrl-c') + ' cancels']);
+    rows.push(['', ''], [fg.dim('tab'), 'completes commands, themes & paths']);
+    rows.push([fg.dim('ctrl-w / u / k'), 'word/line edit · ' + fg.dim('ctrl-l') + ' clears · ' + fg.dim('↑ ↓') + ' history']);
     return { out: table(rows, 3) + '\n' };
   },
 };
@@ -184,19 +213,19 @@ export const reset: Command = {
 export const theme: Command = {
   name: 'theme',
   summary: 'Read or change the terminal theme.',
-  usage: 'theme | theme set <key>=<value>',
+  usage: 'theme [name | next | reset | [set] <key>=<value>]',
   man: [
     'Settings live in ~/.config/site.conf and are applied live, to the shell and',
     'to the whole page:',
     '',
-    '  theme=matrix|amber|mono|light|nord',
-    '',
-    'With no choice saved the site follows your system: light systems get',
-    '`light`, dark systems get `matrix`. `reset` drops the choice again.',
-    '  font=vt323|mono',
-    '  scanlines=on|off',
-    '  cursor=block|bar|underline',
-    '  prompt={user}@{host}:{path}$ ',
+    '  theme nord                  switch theme directly',
+    '  theme next                  cycle to the next theme',
+    '  theme reset                 follow OS light/dark preference',
+    '  theme theme=nord            or: theme set theme=nord',
+    '  theme font=vt323|mono       font family',
+    '  theme scanlines=on|off      CRT scanlines',
+    '  theme cursor=block|bar|underline',
+    '  theme prompt={user}@{host}:{path}$ ',
     '',
     'Themes:',
     ...THEME_NAMES.map((name) => `  ${name.padEnd(9)} ${THEMES[name].summary}`),
@@ -204,7 +233,7 @@ export const theme: Command = {
   run(ctx: Ctx) {
     const config = ctx.fs.read(CONFIG_PATH) ?? '';
     const [sub, ...rest] = ctx.argv;
-    if (sub !== 'set') {
+    if (!sub) {
       const active = parseConfig(config).theme;
       const themes = THEME_NAMES.map((name) => (name === active ? fg.green(name) : fg.dim(name))).join(fg.dim(' · '));
       return {
@@ -224,37 +253,64 @@ export const theme: Command = {
           fg.dim('themes: ') +
           themes +
           '\n' +
-          fg.dim(`try: theme set theme=nord`) +
+          fg.dim('try: theme nord  (or: theme set theme=nord)') +
           '\n',
       };
     }
-    const assignment = rest.join(' ');
-    const split = assignment.indexOf('=');
-    if (split < 1) return { err: 'theme: usage: theme set key=value', code: 2 };
-    const key = assignment.slice(0, split).trim();
-    const rawValue = assignment.slice(split + 1);
-    // a prompt is allowed to contain '=' itself
-    const value = key === 'prompt' ? rawValue : rawValue.trim();
-    if (key === 'theme' && !THEME_NAMES.includes(value as (typeof THEME_NAMES)[number])) {
-      return { err: `theme: unknown theme '${value}'. try: ${THEME_NAMES.join(', ')}`, code: 2 };
-    }
-    if (key === 'font' && !['mono', 'vt323'].includes(value)) {
-      return { err: `theme: font must be mono or vt323`, code: 2 };
-    }
-    if (key === 'cursor' && !['block', 'bar', 'underline'].includes(value)) {
-      return { err: `theme: cursor must be block, bar or underline`, code: 2 };
-    }
-    if (key === 'scanlines' && !['on', 'off'].includes(value)) {
-      return { err: 'theme: scanlines must be on or off', code: 2 };
-    }
-    const lines = config.split('\n').filter(Boolean).filter((line) => !line.startsWith(`${key}=`));
-    lines.push(`${key}=${value}`);
-    const written = ctx.fs.writeFile(CONFIG_PATH, lines.join('\n') + '\n');
-    if (!written.ok) return { err: `theme: ${written.error}`, code: 1 };
-    return {
-      out: fg.dim(`wrote ${CONFIG_PATH}`) + '\n' + `${fg.green(key)}=${value}\n` + fg.dim('applied — try `theme` to review'),
-      effect: { type: 'theme', config: lines.join('\n') + '\n' },
+
+    const applyAssignment = (assignment: string): CmdResult => {
+      const split = assignment.indexOf('=');
+      if (split < 1) return { err: 'theme: usage: theme <name> | theme [set] key=value', code: 2 };
+      const key = assignment.slice(0, split).trim();
+      const rawValue = assignment.slice(split + 1);
+      // a prompt is allowed to contain '=' itself
+      const value = key === 'prompt' ? rawValue : rawValue.trim();
+      if (key === 'theme' && !THEME_NAMES.includes(value as (typeof THEME_NAMES)[number])) {
+        return { err: `theme: unknown theme '${value}'. try: ${THEME_NAMES.join(', ')}`, code: 2 };
+      }
+      if (key === 'font' && !['mono', 'vt323'].includes(value)) {
+        return { err: 'theme: font must be mono or vt323', code: 2 };
+      }
+      if (key === 'cursor' && !['block', 'bar', 'underline'].includes(value)) {
+        return { err: 'theme: cursor must be block, bar or underline', code: 2 };
+      }
+      if (key === 'scanlines' && !['on', 'off'].includes(value)) {
+        return { err: 'theme: scanlines must be on or off', code: 2 };
+      }
+      if (!['theme', 'font', 'cursor', 'scanlines', 'prompt'].includes(key)) {
+        return { err: `theme: unknown setting '${key}'`, code: 2 };
+      }
+      const lines = config.split('\n').filter(Boolean).filter((line) => !line.startsWith(`${key}=`));
+      lines.push(`${key}=${value}`);
+      const nextConfig = lines.join('\n') + '\n';
+      const written = ctx.fs.writeFile(CONFIG_PATH, nextConfig);
+      if (!written.ok) return { err: `theme: ${written.error}`, code: 1 };
+      if (key === 'theme') ctx.env.THEME = value;
+      return {
+        out: fg.dim(`wrote ${CONFIG_PATH}`) + '\n' + `${fg.green(key)}=${value}\n` + fg.dim('applied — try `theme` to review'),
+        effect: { type: 'theme', config: nextConfig },
+      };
     };
+
+    if (sub === 'set') return applyAssignment(rest.join(' '));
+    if (sub === 'next') {
+      const current = ((THEME_NAMES as string[]).includes(ctx.env.THEME ?? '')
+        ? ctx.env.THEME
+        : parseConfig(config).theme) as (typeof THEME_NAMES)[number];
+      const next = THEME_NAMES[(THEME_NAMES.indexOf(current) + 1) % THEME_NAMES.length];
+      return applyAssignment(`theme=${next}`);
+    }
+    if (sub === 'reset') {
+      delete ctx.env.THEME;
+      return { out: fg.dim('theme reset to OS preference') + '\n', effect: { type: 'reset' } };
+    }
+    if ((THEME_NAMES as string[]).includes(sub)) {
+      return applyAssignment(`theme=${sub}`);
+    }
+    if (sub.includes('=')) {
+      return applyAssignment(ctx.argv.join(' '));
+    }
+    return { err: `theme: unknown theme '${sub}'. try: ${THEME_NAMES.join(', ')}`, code: 2 };
   },
 };
 

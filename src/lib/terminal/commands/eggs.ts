@@ -94,21 +94,39 @@ export const cowsay: Command = {
 
 export const matrix: Command = {
   name: 'matrix',
-  summary: 'Wake up, neo.',
+  summary: 'Wake up, neo. (Live digital rain)',
   usage: 'matrix',
-  man: ['Prints a burst of glyph rain. No animation, no canvas, no regrets.'],
+  man: [
+    'Runs a real-time digital rain screensaver in the terminal alternate screen.',
+    '',
+    '  Space   pause / resume',
+    '  ↑ / ↓   adjust speed',
+    '  r       reshuffle streams',
+    '  q / Esc exit back to shell',
+  ],
   run() {
-    const glyphs = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホ';
-    const out: string[] = [];
-    for (let row = 0; row < 12; row++) {
-      let line = '';
-      for (let column = 0; column < 64; column++) {
-        line += Math.random() > 0.55 ? glyphs[Math.floor(Math.random() * glyphs.length)] : ' ';
-      }
-      out.push(row === 11 ? fg.bright(line) : fg.dim(line));
-    }
-    out.push('', fg.green('wake up, neo.') + fg.dim('  the blog has you.'));
-    return { out: out.join('\n') + '\n' };
+    return {
+      out: fg.green('wake up, neo.') + fg.dim('  the blog has you.\n'),
+      effect: { type: 'play', game: 'matrix' },
+    };
+  },
+};
+
+export const donut: Command = {
+  name: 'donut',
+  summary: 'Spinning 3D ASCII torus in the terminal.',
+  usage: 'donut',
+  man: [
+    'Interactive 3D ASCII torus rendered straight into xterm.',
+    '',
+    '  WASD / Arrows  adjust spin velocity',
+    '  Space          pause / resume',
+    '  c              toggle theme vs spectrum color',
+    '  + / -          zoom in / out',
+    '  q / Esc        exit back to shell',
+  ],
+  run() {
+    return { out: '', effect: { type: 'play', game: 'donut' } };
   },
 };
 
@@ -132,19 +150,31 @@ export const fortune: Command = {
 
 export const doom: Command = {
   name: 'doom',
-  summary: 'A tiny raycaster in the terminal — not the 1993 one.',
-  usage: 'doom',
+  summary: 'Run 1993 DOOM (WebAssembly) or --raycast in text mode.',
+  usage: 'doom [--raycast]',
+  flags: { raycast: 'bool' },
   man: [
-    'A DDA raycaster, the technique Doom made famous, drawn with half blocks',
-    'straight into this terminal. No WASM, no WAD, no download.',
+    'Launches DOOM (Shareware Episode 1) compiled to WebAssembly inside the',
+    'terminal window (~6.6 MB, fetched only when you run `doom`).',
     '',
-    '  W A S D / arrows   walk and turn',
-    '  , .                strafe',
-    '  q                  quit',
+    '  Arrows / WASD      move and turn',
+    '  Space / E          use / open doors',
+    '  Ctrl / F / J       fire weapon',
+    '  Alt / Shift        strafe / run',
+    '  Enter / Esc        select / menu',
+    '  Ctrl+C             exit back to shell',
+    '',
+    'Pass `--raycast` for the lightweight built-in ANSI raycaster.',
   ],
-  run() {
-    return { out: '', effect: { type: 'play', game: 'doom' } };
+  run(ctx: Ctx) {
+    const { flags } = ctx.shell.parse(ctx.argv, { raycast: 'bool' });
+    return {
+      out: '',
+      effect: flags.has('raycast')
+        ? { type: 'play', game: 'doom', mode: 'raycast' }
+        : { type: 'play', game: 'doom' },
+    };
   },
 };
 
-export const eggCommands: Command[] = [sl, sudo, cowsay, matrix, fortune, doom];
+export const eggCommands: Command[] = [sl, sudo, cowsay, matrix, donut, fortune, doom];

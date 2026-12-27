@@ -1,8 +1,8 @@
 /**
- * Command-line parsing: quoting, pipelines, redirection and flags.
+ * Command-line parsing: quoting, pipelines, chaining, redirection and flags.
  *
  * The shell is honest about what it supports — if a construct is not
- * implemented (`&&`, `$(...)`, globs in the middle of a word) it is left
+ * implemented (`$(...)`, globs in the middle of a word) it is left
  * as a literal argument, exactly like a shell without that feature.
  */
 
@@ -28,6 +28,14 @@ export type ParsedLine = {
   segments: Segment[];
   /** Trailing `&` — accepted, ignored (the job finishes immediately). */
   background: boolean;
+};
+
+export type ChainOp = '&&' | '||' | ';';
+
+export type CommandGroup = {
+  /** Operator preceding this pipeline, or null for the first group. */
+  op: ChainOp | null;
+  pipeline: ParsedLine;
 };
 
 export class ParseError extends Error {}
@@ -138,6 +146,74 @@ export function parseLine(line: string): ParsedLine {
   if (current.argv.length === 0) throw new ParseError('syntax error near unexpected token `newline\'');
   segments.push(current);
   return { segments, background };
+}
+
+/**
+ * Split a line into chained pipelines separated by unquoted `&&`, `||`, or `;`.
+ * Quotes and backslash escapes keep operators literal.
+ */
+export function parseCommandList(line: string): CommandGroup[] {
+  const trimmed = line.trim();
+  if (!trimmed) return [];
+
+  const chunks: { op: ChainOp | null; text: string }[] = [];
+  let quote: '"' | "'" | null = null;
+  let start = 0;
+  let nextOp: ChainOp | null = null;
+
+  const pushChunk = (end: number, upcomingOp: ChainOp) => {
+    const text = trimmed.slice(start, end).trim();
+    if (!text) throw new ParseError(`syntax error near unexpected token \`${upcomingOp}'`);
+    chunks.push({ op: nextOp, text });
+    nextOp = upcomingOp;
+  };
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const char = trimmed[i];
+    if (quote) {
+      if (char === quote) quote = null;
+      else if (char === '\\' && quote === '"' && i + 1 < trimmed.length) i++;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === '\\' && i + 1 < trimmed.length) {
+      i++;
+      continue;
+    }
+    if (char === ';') {
+      pushChunk(i, ';');
+      start = i + 1;
+      continue;
+    }
+    if (char === '&' && trimmed[i + 1] === '&') {
+      pushChunk(i, '&&');
+      i++;
+      start = i + 1;
+      continue;
+    }
+    if (char === '|' && trimmed[i + 1] === '|') {
+      pushChunk(i, '||');
+      i++;
+      start = i + 1;
+      continue;
+    }
+  }
+
+  if (quote) throw new ParseError(`unexpected EOF while looking for matching ${quote}`);
+  const tail = trimmed.slice(start).trim();
+  if (!tail) {
+    // Trailing `;` is valid in bash; trailing `&&` or `||` is a syntax error.
+    if (nextOp === '&&' || nextOp === '||') {
+      throw new ParseError(`syntax error near unexpected token \`${nextOp}'`);
+    }
+  } else {
+    chunks.push({ op: nextOp, text: tail });
+  }
+
+  return chunks.map(({ op, text }) => ({ op, pipeline: parseLine(text) }));
 }
 
 export type FlagSpec = Record<string, 'bool' | 'value'>;

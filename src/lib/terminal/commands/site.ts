@@ -10,14 +10,31 @@ const WRITING = '/home/dandrok/writing/';
 
 export const open: Command = {
   name: 'open',
-  summary: 'Open a file in the site — articles go to their reading page.',
-  usage: 'open <file>',
-  man: ['Articles open the plain reading page; this is the escape hatch from the', 'terminal back into the typeset article.'],
+  summary: 'Open an article by file path or slug.',
+  usage: 'open <file|slug>',
+  man: [
+    'Articles open the plain reading page; this is the escape hatch from the',
+    'terminal back into the typeset article. Accepts either a path or a slug',
+    'from ~/writing (e.g. `open pomo-doro-tui`).',
+  ],
   run(ctx: Ctx) {
     const target = ctx.argv[0];
-    if (!target) return { err: 'open: usage: open <file>', code: 1 };
-    const path = normalize(target, ctx.cwd);
-    const node = ctx.fs.get(path);
+    if (!target) return { err: 'open: usage: open <file|slug>', code: 1 };
+    let path = normalize(target, ctx.cwd);
+    let node = ctx.fs.get(path);
+
+    if (!node && !target.includes('/')) {
+      const bare = slugify(target);
+      for (const candidate of [`${WRITING}${target}`, `${WRITING}${bare}.md`, `${WRITING}${bare}.mdx`]) {
+        const hit = ctx.fs.get(candidate);
+        if (hit?.type === 'file') {
+          path = candidate;
+          node = hit;
+          break;
+        }
+      }
+    }
+
     if (!node) return { err: `open: ${target}: No such file or directory`, code: 1 };
     if (node.type === 'dir') return { err: `open: ${target}: Is a directory`, code: 2 };
     if (!path.startsWith(WRITING) || !/\.mdx?$/.test(path)) {
