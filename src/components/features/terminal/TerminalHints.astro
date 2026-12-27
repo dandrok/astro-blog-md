@@ -101,7 +101,7 @@ const CHIPS = ['ls ~/writing', 'cat about.md', 'doom', 'help'] as const;
     position: absolute;
     right: 12px;
     bottom: 8px;
-    z-index: 2;
+    z-index: 4;
     font: inherit;
     font-size: 11px;
     letter-spacing: 0.04em;
@@ -151,9 +151,9 @@ const CHIPS = ['ls ~/writing', 'cat about.md', 'doom', 'help'] as const;
       transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0ms linear 0ms;
   }
-  .suggest-dock.is-unpinned:not(.is-suppressed):hover .suggest-peek,
-  .suggest-dock.is-unpinned:has(.suggest:focus-within) .suggest-peek,
-  .suggest-dock.is-unpinned.is-open .suggest-peek {
+  .suggest-dock.is-unpinned:not(.is-suppressed):hover .suggest-peek:not(:focus-visible),
+  .suggest-dock.is-unpinned:has(.suggest:focus-within) .suggest-peek:not(:focus-visible),
+  .suggest-dock.is-unpinned.is-open .suggest-peek:not(:focus-visible) {
     opacity: 0;
     pointer-events: none;
   }

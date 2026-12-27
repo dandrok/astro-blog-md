@@ -1035,6 +1035,24 @@ describe('command chaining, smart completion & open slugs', () => {
     ]);
   });
 
+  it('updates THEME and PROMPT synchronously for theme assignments and source', () => {
+    const shell = newShell();
+    const promptRes = shell.exec('theme prompt="> "; echo $PROMPT');
+    expect(promptRes.out).toContain('> ');
+    expect(shell.env.PROMPT).toBe('> ');
+
+    shell.fs.writeFile('/home/dandrok/custom.conf', 'theme=nord\nprompt=custom$ \n');
+    const sourced = shell.exec('source ~/custom.conf; echo $THEME; env');
+    expect(sourced.out).toContain('\nnord\n');
+    expect(sourced.out).toContain('THEME=nord');
+    expect(sourced.out).toContain('PROMPT=custom$ ');
+    expect(shell.env.THEME).toBe('nord');
+    expect(shell.env.PROMPT).toBe('custom$ ');
+
+    shell.exec('theme next');
+    expect(shell.env.THEME).toBe('matrix');
+  });
+
   it('finds token suffix boundaries across operators, quotes, and escapes', () => {
     expect(tokenSuffixLength('cd ~/wri', ';pwd')).toBe(0);
     expect(tokenSuffixLength('cd ~/wri', 'ting;pwd')).toBe(4);

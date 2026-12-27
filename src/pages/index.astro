@@ -277,6 +277,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       // --------------------------------------------------------------- effects
 
       let editingPath: string | null = null;
+      let editorSeq = 0;
 
       function handleEffect(effect: Effect) {
         switch (effect.type) {
@@ -322,6 +323,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
             hintsDock.setPinned(effect.visible, { persist: true });
             break;
           case 'exit':
+            stopActiveModes();
             sessionEnded = true;
             write(fg.dim('\nlogout\n[session closed — reload the page to start again]\n'));
             break;
@@ -333,10 +335,40 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       function submit(line: string) {
         const result = shell.exec(line);
         const steps = result.steps.length ? result.steps : [{ out: result.out, err: result.err, effects: result.effects }];
+        let atLineStart = true;
+        let deferredModal: Extract<Effect, { type: 'play' | 'edit' }> | null = null;
+
         for (const step of steps) {
-          if (step.out) write(step.out.endsWith('\n') ? step.out : step.out + '\n');
-          if (step.err) write(fg.error(step.err) + '\n');
-          for (const effect of step.effects) handleEffect(effect);
+          if (step.out) {
+            write(step.out);
+            atLineStart = step.out.endsWith('\n');
+          }
+          if (step.err) {
+            if (!atLineStart) write('\n');
+            write(fg.error(step.err) + '\n');
+            atLineStart = true;
+          }
+          for (const effect of step.effects) {
+            if (effect.type === 'play' || effect.type === 'edit') {
+              deferredModal = effect;
+              continue;
+            }
+            if (effect.type === 'clear') {
+              atLineStart = true;
+            } else if (effect.type === 'exit') {
+              deferredModal = null;
+              if (!atLineStart) {
+                write('\n');
+                atLineStart = true;
+              }
+            }
+            handleEffect(effect);
+          }
+        }
+
+        if (!atLineStart) write('\n');
+        if (deferredModal && !sessionEnded) {
+          handleEffect(deferredModal);
         }
       }
 
@@ -421,7 +453,8 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         }
       }
 
-      function closeEditor() {
+      function closeEditor(renderAfter = true) {
+        editorSeq++;
         const layer = document.getElementById('editor-layer');
         if (layer) {
           layer.classList.remove('on');
@@ -429,25 +462,32 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         }
         document.querySelectorAll('.editor-mount').forEach((mount) => mount.classList.remove('on'));
         editingPath = null;
-        term.focus();
-        fit.fit();
-        renderPrompt();
+        if (renderAfter) {
+          term.focus();
+          fit.fit();
+          renderPrompt();
+        }
       }
 
       async function openEditor(path: string, editor: EditorMode) {
+        const seq = ++editorSeq;
+        editingPath = path;
         const content = shell.fs.read(path);
         if (content === undefined) {
-          write(fg.error(`cannot open ${path}\n`));
+          if (seq === editorSeq && editingPath === path) {
+            editingPath = null;
+            write(fg.error(`cannot open ${path}\n`));
+          }
           return;
         }
         const k = await editorKit();
+        if (seq !== editorSeq || editingPath !== path || sessionEnded) return;
         if (shell.fs.read(path) === undefined) {
           // the file vanished while the editor was loading — give the prompt back
           editingPath = null;
           renderPrompt();
           return;
         }
-        editingPath = path;
         editorMode = editor;
 
         const layer = document.getElementById('editor-layer')!;
@@ -553,6 +593,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       let termAnim: TermAnim | null = null;
 
       function stopActiveModes() {
+        if (editingPath) closeEditor(false);
         if (termAnim) stopTermAnim(false);
         if (game) stopGame(false);
         if (wasmDoomActive) cancelWasmDoom(false);
@@ -827,7 +868,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         caret = 0;
         write(line + '\n');
         submit(line);
-        if (!editingPath && !game && !wasmDoomActive && !termAnim) renderPrompt();
+        if (!sessionEnded && !editingPath && !game && !wasmDoomActive && !termAnim) renderPrompt();
       }
 
       /** What a stranger gets when they press Enter on an empty prompt. */
@@ -860,7 +901,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         else write(starterMenu());
         // `vim file` opens the overlay — it prints the prompt on close, so
         // drawing one here would leave two of them stacked
-        if (!editingPath && !game && !wasmDoomActive && !termAnim) renderPrompt();
+        if (!sessionEnded && !editingPath && !game && !wasmDoomActive && !termAnim) renderPrompt();
       }
 
       function historyStep(direction: -1 | 1) {

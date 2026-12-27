@@ -13,6 +13,12 @@ function osPreferredTheme(): ThemeName {
   return 'matrix';
 }
 
+function syncConfigEnv(ctx: Ctx, configText: string): void {
+  const parsed = parseConfig(configText);
+  ctx.env.THEME = parsed.theme;
+  ctx.env.PROMPT = parsed.prompt;
+}
+
 const HELP_GROUPS: { label: string; names: string[] }[] = [
   { label: 'navigate & read', names: ['ls', 'cd', 'pwd', 'tree', 'cat', 'bat', 'head', 'tail', 'less', 'open'] },
   { label: 'search & edit', names: ['grep', 'find', 'wc', 'sort', 'uniq', 'stat', 'du', 'vim', 'nvim', 'nano', 'touch', 'mkdir', 'cp', 'mv', 'rm'] },
@@ -292,7 +298,7 @@ export const theme: Command = {
       const nextConfig = lines.join('\n') + '\n';
       const written = ctx.fs.writeFile(CONFIG_PATH, nextConfig);
       if (!written.ok) return { err: `theme: ${written.error}`, code: 1 };
-      if (key === 'theme') ctx.env.THEME = value;
+      syncConfigEnv(ctx, nextConfig);
       return {
         out: fg.dim(`wrote ${CONFIG_PATH}`) + '\n' + `${fg.green(key)}=${value}\n` + fg.dim('applied — try `theme` to review'),
         effect: { type: 'theme', config: nextConfig },
@@ -333,6 +339,7 @@ export const source: Command = {
     const path = ctx.argv[0] ?? CONFIG_PATH;
     const config = ctx.fs.read(path.startsWith('/') ? path : `${ctx.cwd}/${path}`);
     if (config === undefined) return { err: `source: ${path}: No such file`, code: 1 };
+    syncConfigEnv(ctx, config);
     return { out: fg.dim(`loaded ${path}`) + '\n', effect: { type: 'theme', config } };
   },
 };
