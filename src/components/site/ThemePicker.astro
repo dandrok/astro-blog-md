@@ -1,0 +1,154 @@
+---
+// Top-right tmux-style theme switcher; wired client-side by `mountThemeControls`
+// in `src/lib/theme-fx.ts`.
+import { THEMES, THEME_NAMES, palette } from '../../lib/terminal/theme';
+
+const autoSwatch = `background:linear-gradient(135deg,${palette('matrix').accent} 50%,${palette('light').bg} 50%)`;
+---
+
+<div class="theme-picker" id="theme-picker">
+  <button
+    type="button"
+    class="theme-btn"
+    id="theme-toggle-btn"
+    data-pixel-scramble
+    aria-haspopup="menu"
+    aria-expanded="false"
+    aria-controls="theme-menu"
+    title="Switch color theme"
+  >
+    theme:matrix
+  </button>
+
+  <div class="theme-menu" id="theme-menu" role="menu" aria-label="Color theme" hidden>
+    <div class="theme-menu-head" aria-hidden="true">─ theme ─────────</div>
+    {
+      THEME_NAMES.map((name, idx) => (
+        <button
+          type="button"
+          role="menuitemradio"
+          class="theme-opt"
+          data-theme-choice={name}
+          data-hotkey={String(idx)}
+          aria-checked="false"
+          title={THEMES[name].summary}
+        >
+          <span class="theme-key" aria-hidden="true">{idx}</span>
+          <span class="theme-swatch" style={`background:${palette(name).accent}`} aria-hidden="true" />
+          <span class="theme-name">{name}</span>
+        </button>
+      ))
+    }
+    <div class="theme-sep" role="separator" />
+    <button
+      type="button"
+      role="menuitemradio"
+      class="theme-opt is-auto"
+      data-theme-choice="auto"
+      data-hotkey="a"
+      aria-checked="false"
+      title="Follow OS light/dark preference"
+    >
+      <span class="theme-key" aria-hidden="true">a</span>
+      <span class="theme-swatch" style={autoSwatch} aria-hidden="true" />
+      <span class="theme-name">auto (os)</span>
+    </button>
+  </div>
+</div>
+
+<style>
+  .theme-picker {
+    position: relative;
+  }
+
+  .theme-btn {
+    font: inherit;
+    font-size: 12px;
+    color: var(--dim);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 2px 9px;
+    cursor: pointer;
+    transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+  }
+  .theme-btn:hover,
+  .theme-btn:focus-visible {
+    color: var(--accent);
+    border-color: var(--accent);
+    outline: none;
+  }
+
+  .theme-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 30;
+    min-width: 174px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    box-shadow: 0 16px 38px -10px color-mix(in srgb, var(--bg) 88%, #000);
+  }
+  .theme-menu[hidden] {
+    display: none;
+  }
+  .theme-menu-head {
+    padding: 2px 7px 4px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--dim-2);
+    user-select: none;
+  }
+  .theme-opt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 100ms ease, color 100ms ease;
+  }
+  .theme-opt:hover,
+  .theme-opt:focus-visible {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--bright);
+    outline: none;
+  }
+  .theme-opt.is-active {
+    color: var(--accent);
+  }
+  .theme-opt.is-active::after {
+    content: '*';
+    margin-left: auto;
+    color: var(--accent);
+  }
+  .theme-key {
+    font-size: 11px;
+    color: var(--dim-2);
+    min-width: 1ch;
+  }
+  .theme-swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
+    flex: none;
+  }
+  .theme-sep {
+    height: 1px;
+    margin: 3px 4px;
+    background: var(--line);
+  }
+</style>

@@ -1,17 +1,10 @@
 ---
 // One page plus articles. Header carries the home link and top-right theme
 // switcher, synced with the terminal and article reading views.
+import ThemePicker from './ThemePicker.astro';
 ---
 
 <header class="site-header">
   <a class="brand fx-caret" href="/" data-pixel-scramble>~/.file</a>
-  <button
-    type="button"
-    class="hdr-btn theme-btn"
-    id="theme-toggle-btn"
-    data-pixel-scramble
-    title="Switch color theme"
-  >
-    theme:matrix
-  </button>
+  <ThemePicker />
 </header>

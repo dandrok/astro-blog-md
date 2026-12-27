@@ -5,7 +5,7 @@
  * terminal commands (`theme set`, `theme reset`, editing `site.conf`).
  */
 
-import { THEME_NAMES, type ThemeName } from './terminal/theme';
+import { THEME_NAMES, themeForScheme, type ThemeName } from './terminal/theme';
 import type { GridTrailHandle } from './grid-trail';
 import type { Scrambler } from './pixel-scramble';
 
@@ -74,30 +74,66 @@ export function transitionTheme(incoming: ThemeName, onMidpoint: () => void): vo
   }
 }
 
-function applyThemeChoice(theme: ThemeName) {
+function applyThemeChoice(theme: ThemeName, persist = true) {
   document.documentElement.style.removeProperty('--accent');
   document.documentElement.dataset.theme = theme;
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    if (persist) localStorage.setItem(THEME_STORAGE_KEY, theme);
+    else localStorage.removeItem(THEME_STORAGE_KEY);
   } catch {
     // ignore storage failures
   }
-  window.dispatchEvent(new CustomEvent('dotfile:theme-change', { detail: { theme } }));
+  window.dispatchEvent(new CustomEvent('dotfile:theme-change', { detail: { theme, auto: !persist } }));
+}
+
+function hasPinnedTheme(): boolean {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return Boolean(saved && (THEME_NAMES as string[]).includes(saved));
+  } catch {
+    return false;
+  }
 }
 
 export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler): () => void {
+  const picker = document.getElementById('theme-picker');
   const themeBtn = document.getElementById('theme-toggle-btn');
+  const themeMenu = document.getElementById('theme-menu');
+  const options = [...(themeMenu?.querySelectorAll<HTMLButtonElement>('[data-theme-choice]') ?? [])];
   let transitionSeq = 0;
-  let pendingTheme: ThemeName | null = null;
+
+  const isOpen = () => themeMenu instanceof HTMLElement && !themeMenu.hidden;
+
+  const setOpen = (open: boolean) => {
+    if (!(themeMenu instanceof HTMLElement) || !(themeBtn instanceof HTMLButtonElement)) return;
+    themeMenu.hidden = !open;
+    themeBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const active = options.find((opt) => opt.classList.contains('is-active')) ?? options[0];
+      active?.focus();
+    } else if (document.activeElement && themeMenu.contains(document.activeElement)) {
+      themeBtn.focus();
+    }
+  };
 
   const syncLabel = () => {
-    pendingTheme = null;
-    if (!(themeBtn instanceof HTMLButtonElement)) return;
     const currentTheme = document.documentElement.dataset.theme || 'matrix';
-    if (!themeBtn.dataset.scrambleOriginal) {
-      themeBtn.textContent = `theme:${currentTheme}`;
-    } else {
-      themeBtn.dataset.scrambleOriginal = `theme:${currentTheme}`;
+    const autoMode = !hasPinnedTheme();
+    if (themeBtn instanceof HTMLButtonElement) {
+      const nextText = `theme:${currentTheme}`;
+      if (!themeBtn.dataset.scrambleOriginal) {
+        themeBtn.textContent = nextText;
+      } else {
+        themeBtn.dataset.scrambleOriginal = nextText;
+      }
+    }
+    for (const opt of options) {
+      const choice = opt.dataset.themeChoice;
+      const match = choice === 'auto' ? autoMode : !autoMode && choice === currentTheme;
+      opt.classList.toggle('is-active', match);
+      if (opt.getAttribute('role') === 'menuitemradio') {
+        opt.setAttribute('aria-checked', match ? 'true' : 'false');
+      }
     }
   };
 
@@ -113,13 +149,11 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
 
   activeCancel = () => {
     transitionSeq++;
-    pendingTheme = null;
     grid.cancelPaint();
   };
 
   activeRunner = (incoming, onMidpoint) => {
     const seq = ++transitionSeq;
-    pendingTheme = incoming;
     if (themeBtn instanceof HTMLButtonElement) {
       themeBtn.dataset.scrambleOriginal = `theme:${incoming}`;
       scrambler.trigger(themeBtn);
@@ -127,15 +161,67 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
     cascadeTextWave(260);
     grid.playPaint(incoming, () => {
       if (seq !== transitionSeq) return;
-      pendingTheme = null;
       onMidpoint();
     });
   };
 
-  const onThemeClick = () => {
-    const current = pendingTheme ?? document.documentElement.dataset.theme ?? 'matrix';
-    const incoming = nextTheme(current);
-    transitionTheme(incoming, () => applyThemeChoice(incoming));
+  const selectChoice = (choice: string) => {
+    setOpen(false);
+    if (choice === 'auto') {
+      const prefersLight = matchMedia('(prefers-color-scheme: light)').matches;
+      const resolved = themeForScheme(prefersLight ? 'light' : 'dark');
+      transitionTheme(resolved, () => applyThemeChoice(resolved, false));
+      return;
+    }
+    if ((THEME_NAMES as string[]).includes(choice)) {
+      const incoming = choice as ThemeName;
+      transitionTheme(incoming, () => applyThemeChoice(incoming, true));
+    }
+  };
+
+  const onThemeBtnClick = () => {
+    if (!themeMenu) {
+      const current = document.documentElement.dataset.theme ?? 'matrix';
+      const incoming = nextTheme(current);
+      transitionTheme(incoming, () => applyThemeChoice(incoming, true));
+      return;
+    }
+    setOpen(!isOpen());
+  };
+
+  const onMenuClick = (event: Event) => {
+    const target = (event.target as Element | null)?.closest?.<HTMLButtonElement>('[data-theme-choice]');
+    const choice = target?.dataset.themeChoice;
+    if (choice) selectChoice(choice);
+  };
+
+  const onDocumentClick = (event: Event) => {
+    if (!isOpen() || !(event.target instanceof Node)) return;
+    if (!picker?.contains(event.target)) setOpen(false);
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!isOpen()) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false);
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'j' || event.key === 'k') {
+      event.preventDefault();
+      const idx = options.indexOf(document.activeElement as HTMLButtonElement);
+      const step = event.key === 'ArrowDown' || event.key === 'j' ? 1 : -1;
+      const nextIdx = idx === -1 ? 0 : (idx + step + options.length) % options.length;
+      options[nextIdx]?.focus();
+      return;
+    }
+    const hotkey = event.key.toLowerCase();
+    const matched = options.find((opt) => opt.dataset.hotkey === hotkey);
+    const choice = matched?.dataset.themeChoice;
+    if (choice) {
+      event.preventDefault();
+      selectChoice(choice);
+    }
   };
 
   const themeObserver = new MutationObserver(syncLabel);
@@ -145,12 +231,20 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
   });
 
   syncLabel();
-  themeBtn?.addEventListener('click', onThemeClick);
+  themeBtn?.addEventListener('click', onThemeBtnClick);
+  themeMenu?.addEventListener('click', onMenuClick);
+  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onKeyDown);
+  window.addEventListener('dotfile:theme-change', syncLabel);
 
   return () => {
     activeRunner = null;
     activeCancel = null;
     themeObserver.disconnect();
-    themeBtn?.removeEventListener('click', onThemeClick);
+    themeBtn?.removeEventListener('click', onThemeBtnClick);
+    themeMenu?.removeEventListener('click', onMenuClick);
+    document.removeEventListener('click', onDocumentClick);
+    document.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('dotfile:theme-change', syncLabel);
   };
 }
