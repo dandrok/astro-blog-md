@@ -4,9 +4,10 @@
  * `exec()` and the effect union, which keeps the whole thing testable.
  */
 
-import { parseLine, parseFlags, ParseError, FlagError, type FlagSpec } from './args';
+import { parseCommandList, parseFlags, ParseError, FlagError, type FlagSpec, type ParsedLine } from './args';
 import { FileSystem, normalize, dirname, basename } from './fs';
 import { fg } from './format';
+import { THEME_NAMES } from './theme';
 
 export type Env = Record<string, string>;
 
@@ -30,7 +31,7 @@ export type Effect =
   | { type: 'reset' }
   | { type: 'theme'; config: string }
   | { type: 'hints'; visible: boolean }
-  | { type: 'play'; game: 'doom' }
+  | { type: 'play'; game: 'doom' | 'matrix' | 'donut'; mode?: 'raycast' }
   | { type: 'exit' }
   | { type: 'title'; value: string };
 
@@ -52,12 +53,19 @@ export type Command = {
   run(ctx: Ctx): CmdResult;
 };
 
+export type ExecStep = {
+  out: string;
+  err: string;
+  effects: Effect[];
+};
+
 export type ExecResult = {
   out: string;
   err: string;
   code: number;
   cwd: string;
   effects: Effect[];
+  steps: ExecStep[];
 };
 
 const HISTORY_KEY = 'dotfile.history.v1';
@@ -96,6 +104,7 @@ export class Shell {
 
   /** Closest command name, for a typo hint. Null when nothing is close. */
   suggest(name: string): string | null {
+    if (name.length < 2) return null;
     const scored = [...this.commands.keys()]
       .map((candidate) => ({
         candidate,
@@ -107,7 +116,7 @@ export class Shell {
       .sort((a, b) => a.distance - b.distance || a.initial - b.initial || a.lengthGap - b.lengthGap);
     const best = scored[0];
     if (!best) return null;
-    const limit = Math.max(2, Math.floor(name.length / 3));
+    const limit = name.length <= 2 ? 1 : Math.max(2, Math.floor(name.length / 3));
     return best.distance <= limit ? best.candidate : null;
   }
 
@@ -173,13 +182,13 @@ export class Shell {
   }
 
   exec(line: string): ExecResult {
-    const result: ExecResult = { out: '', err: '', code: 0, cwd: this.cwd, effects: [] };
+    const result: ExecResult = { out: '', err: '', code: 0, cwd: this.cwd, effects: [], steps: [] };
     const trimmed = line.trim();
     if (!trimmed) return result;
 
-    let parsed;
+    let groups;
     try {
-      parsed = parseLine(trimmed);
+      groups = parseCommandList(trimmed);
     } catch (error) {
       if (error instanceof ParseError) {
         return { ...result, err: `bash: ${error.message}`, code: 2 };
@@ -188,6 +197,18 @@ export class Shell {
     }
 
     this.remember(trimmed);
+    for (const group of groups) {
+      if (group.op === '&&' && result.code !== 0) continue;
+      if (group.op === '||' && result.code === 0) continue;
+      const step: ExecStep = { out: '', err: '', effects: [] };
+      this.execPipeline(group.pipeline, result, step);
+      result.steps.push(step);
+      if (step.effects.some((effect) => effect.type === 'exit')) break;
+    }
+    return result;
+  }
+
+  private execPipeline(parsed: ParsedLine, result: ExecResult, step: ExecStep): void {
     let stdin = '';
     for (let index = 0; index < parsed.segments.length; index++) {
       const segment = parsed.segments[index];
@@ -200,6 +221,7 @@ export class Shell {
       const blocked = this.redirectProblem(segment, redirectPath);
       if (blocked) {
         result.err += (result.err ? '\n' : '') + blocked;
+        step.err += (step.err ? '\n' : '') + blocked;
         // The stage never runs, so nothing flows downstream — but the rest of
         // the pipeline still does, and the last stage decides the status, like
         // a real shell (`echo hi > /nope/x | cat` still runs `cat`).
@@ -214,14 +236,20 @@ export class Shell {
         stdin,
         index > 0 || Boolean(segment.stdin),
       );
-      if (outcome.effect) result.effects.push(outcome.effect);
+      if (outcome.effect) {
+        result.effects.push(outcome.effect);
+        step.effects.push(outcome.effect);
+      }
       if (outcome.cwd && outcome.cwd !== this.cwd) {
         this.env.OLDPWD = this.cwd;
         this.cwd = outcome.cwd;
         this.env.PWD = outcome.cwd;
         result.cwd = outcome.cwd;
       }
-      if (outcome.err) result.err += (result.err ? '\n' : '') + outcome.err;
+      if (outcome.err) {
+        result.err += (result.err ? '\n' : '') + outcome.err;
+        step.err += (step.err ? '\n' : '') + outcome.err;
+      }
 
       // every stage runs, like a real shell: the status is the last stage's,
       // and output that went to a file is not piped onward
@@ -232,18 +260,21 @@ export class Shell {
           ? this.fs.appendFile(redirectPath, outcome.out ?? '')
           : this.fs.writeFile(redirectPath, outcome.out ?? '');
         if (!written.ok) {
-          result.err += (result.err ? '\n' : '') + (written.error ?? 'redirection failed');
+          const msg = written.error ?? 'redirection failed';
+          result.err += (result.err ? '\n' : '') + msg;
+          step.err += (step.err ? '\n' : '') + msg;
           stageCode = 1;
         }
       } else if (isLast) {
         // a pipeline only prints the last stage, like a real shell
-        result.out += outcome.out ?? '';
+        const text = outcome.out ?? '';
+        result.out += text;
+        step.out += text;
       }
 
       result.code = stageCode;
       stdin = segment.stdout ? '' : (outcome.out ?? '');
     }
-    return result;
   }
 
   private runSegment(
@@ -334,18 +365,49 @@ export class Shell {
     }
   }
 
-  /** Tab completion: commands in the first word, paths afterwards. */
+  /** Tab completion: context-aware for commands, subcommands, slugs, and paths. */
   complete(input: string): string[] {
-    const trimmedEnd = input.match(/(\S*)$/)?.[1] ?? '';
-    const isFirstWord = input.trimEnd() === trimmedEnd;
-    if (isFirstWord) {
+    const tail = sliceActiveSegment(input);
+    const trimmedEnd = tail.match(/(\S*)$/)?.[1] ?? '';
+    const beforeToken = tail.slice(0, tail.length - trimmedEnd.length);
+    const words = beforeToken.trim().split(/\s+/).filter(Boolean);
+
+    if (words.length === 0) {
       return this.allCommands()
         .map((command) => command.name)
         .filter((name) => name.startsWith(trimmedEnd));
     }
-    const slash = trimmedEnd.lastIndexOf('/');
-    const dirToken = slash >= 0 ? trimmedEnd.slice(0, slash + 1) : '';
-    const fragment = slash >= 0 ? trimmedEnd.slice(slash + 1) : trimmedEnd;
+
+    const command = words[0];
+    if (words.length === 1 && (command === 'help' || command === 'man' || command === 'which')) {
+      return this.allCommands()
+        .map((c) => c.name)
+        .filter((name) => name.startsWith(trimmedEnd));
+    }
+    if (words.length === 1 && command === 'theme') {
+      return [...THEME_NAMES, 'set', 'next', 'reset'].filter((item) => item.startsWith(trimmedEnd)).sort();
+    }
+    if (words.length === 1 && command === 'hints') {
+      return ['off', 'on'].filter((item) => item.startsWith(trimmedEnd));
+    }
+    if (command === 'open' && !trimmedEnd.includes('/')) {
+      const writingDir = `${this.env.HOME}/writing`;
+      const slugs = this.fs
+        .list(writingDir)
+        .filter((entry) => entry.node.type === 'file' && /\.mdx?$/.test(entry.name))
+        .map((entry) => entry.name.replace(/\.mdx?$/, ''))
+        .filter((slug) => slug.startsWith(trimmedEnd));
+      const paths = this.completePath(trimmedEnd);
+      return [...new Set([...slugs, ...paths])].sort();
+    }
+
+    return this.completePath(trimmedEnd);
+  }
+
+  private completePath(token: string): string[] {
+    const slash = token.lastIndexOf('/');
+    const dirToken = slash >= 0 ? token.slice(0, slash + 1) : '';
+    const fragment = slash >= 0 ? token.slice(slash + 1) : token;
     const dir = this.resolvePath(dirToken || '.');
     return this.fs
       .list(dir)
@@ -369,6 +431,102 @@ export class Shell {
   name(path: string): string {
     return basename(path);
   }
+}
+
+/** Slice the portion of `input` after the last unquoted `;`, `&&`, `||`, or `|`. */
+export function sliceActiveSegment(input: string): string {
+  let quote: '"' | "'" | null = null;
+  let lastBreak = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"' && i + 1 < input.length) i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < input.length) {
+      i++;
+      continue;
+    }
+    if (ch === ';' || ch === '|') {
+      lastBreak = i + 1;
+    } else if (ch === '&' && input[i + 1] === '&') {
+      lastBreak = i + 2;
+      i++;
+    }
+  }
+  return input.slice(lastBreak);
+}
+
+/**
+ * Length of the active token suffix inside `after` (immediately following the
+ * caret), respecting quotes, escapes, and shell command/redirect operators.
+ */
+export function tokenSuffixLength(before: string, after: string): number {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  const active = sliceActiveSegment(before);
+  for (let i = 0; i < active.length; i++) {
+    const ch = active[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') escaped = true;
+      continue;
+    }
+    if (ch === '\\') escaped = true;
+    else if (ch === '"' || ch === "'") quote = ch;
+  }
+
+  let i = 0;
+  while (i < after.length) {
+    const ch = after[i];
+    if (escaped) {
+      escaped = false;
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') escaped = true;
+      i++;
+      continue;
+    }
+    if (/\s/.test(ch) || ch === ';' || ch === '|' || ch === '&' || ch === '>' || ch === '<') {
+      break;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
+    i++;
+  }
+  return i;
+}
+
+/** Longest shared prefix across completion candidates. */
+export function longestCommonPrefix(values: string[]): string {
+  if (values.length === 0) return '';
+  let prefix = values[0];
+  for (let i = 1; i < values.length; i++) {
+    const item = values[i];
+    let j = 0;
+    while (j < prefix.length && j < item.length && prefix[j] === item[j]) j++;
+    prefix = prefix.slice(0, j);
+    if (!prefix) break;
+  }
+  return prefix;
 }
 
 /**

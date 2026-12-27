@@ -29,6 +29,7 @@
     "codemirror": "^6.0.2",
     "mermaid": "^11.17.2",
     "sharp": "^0.34.5",
+    "wasm-doom": "^1.2.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

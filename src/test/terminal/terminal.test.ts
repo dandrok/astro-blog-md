@@ -4,11 +4,22 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { tokenize, parseLine, parseFlags, FlagError, ParseError } from '../../lib/terminal/args';
+import { tokenize, parseLine, parseCommandList, parseFlags, FlagError, ParseError } from '../../lib/terminal/args';
 import { FileSystem, normalize } from '../../lib/terminal/fs';
 import { renderMarkdown } from '../../lib/terminal/format';
-import { createShell, slugify } from '../../lib/terminal';
+import { createShell, longestCommonPrefix, slugify, tokenSuffixLength } from '../../lib/terminal';
 import { actionFor, applyAction, createGame, render as renderGame } from '../../lib/terminal/doom';
+import { mapDoomKey } from '../../lib/terminal/wasm-doom';
+import {
+  createDonut,
+  createMatrix,
+  handleDonutKey,
+  handleMatrixKey,
+  renderDonut,
+  renderMatrix,
+  stepDonut,
+  stepMatrix,
+} from '../../lib/terminal/fx-games';
 import { parseConfig, palette, contrastRatio, THEME_NAMES } from '../../lib/terminal/theme';
 import type { PostSeed } from '../../lib/terminal';
 
@@ -442,6 +453,7 @@ describe('typo hints', () => {
 
   it('stays quiet when nothing is close', () => {
     expect(newShell().exec('frobnicate').err).not.toContain('did you mean');
+    expect(newShell().exec('f').err).not.toContain('did you mean');
   });
 });
 
@@ -467,8 +479,55 @@ describe('easter eggs', () => {
   });
 
   it('matrix and fortune say something', () => {
-    expect(newShell().exec('matrix').out).toContain('wake up, neo.');
+    const matrixResult = newShell().exec('matrix');
+    expect(matrixResult.out).toContain('wake up, neo.');
+    expect(matrixResult.effects).toEqual([{ type: 'play', game: 'matrix' }]);
     expect(newShell().exec('fortune').out.trim().length).toBeGreaterThan(10);
+  });
+
+  it('exposes hidden ls -la breadcrumbs leading to donut and matrix', () => {
+    const shell = newShell();
+    const listing = shell.exec('ls -la').out;
+    expect(listing).toContain('.bash_history');
+    expect(listing).toContain('.secrets');
+    expect(shell.exec('cat ~/.secrets/note.txt').out).toContain('donut');
+    expect(shell.exec('cat /var/log/auth.log').out).toContain('donut');
+    expect(shell.exec('donut').effects).toEqual([{ type: 'play', game: 'donut' }]);
+  });
+
+  it('renders live matrix rain and 3D donut frames cleanly', () => {
+    const strip = (text: string) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+    const m = createMatrix({ cols: 60, rows: 20, accent: '#00ff41', bright: '#d1fae5' });
+    stepMatrix(m);
+    const mFrame = renderMatrix(m);
+    expect(strip(mFrame)).toContain('MATRIX');
+    expect(handleMatrixKey(m, ' ')).toBe(false);
+    expect(m.paused).toBe(true);
+    expect(handleMatrixKey(m, 'q')).toBe(true);
+
+    const d = createDonut({ cols: 60, rows: 20, accent: '#00ff41', bright: '#d1fae5' });
+    stepDonut(d);
+    const dFrame = renderDonut(d);
+    const dLines = dFrame.split('\x1b[K').filter(Boolean);
+    const dBody = strip(dLines.slice(0, -1).join('\n'));
+    expect(dBody).toMatch(/[.,~:;=!*#$@-]/);
+    expect(strip(dFrame)).toContain('DONUT');
+    expect(handleDonutKey(d, 'c')).toBe(false);
+    expect(d.colorMode).toBe('spectrum');
+    expect(handleDonutKey(d, '\x1b')).toBe(true);
+  });
+
+  it('cycles theme next from displayed env.THEME and preserves chained theme changes', () => {
+    const shell = newShell();
+    shell.env.THEME = 'light';
+    expect(shell.exec('theme next').effects).toEqual([
+      { type: 'theme', config: expect.stringContaining('theme=nord') },
+    ]);
+    const chained = shell.exec('theme nord; theme next');
+    expect(chained.effects[1]).toEqual({ type: 'theme', config: expect.stringContaining('theme=matrix') });
+    const tinyMatrix = renderMatrix(createMatrix({ cols: 10, rows: 3, accent: '#00ff41', bright: '#d1fae5' }));
+    expect(tinyMatrix).toContain('too small');
+    expect(tinyMatrix).not.toContain('\x1b[4;');
   });
 
   it('refuses to delete the root', () => {
@@ -502,6 +561,21 @@ describe('themes', () => {
     const result = shell.exec('theme set theme=nord');
     expect(result.effects).toEqual([{ type: 'theme', config: expect.stringContaining('theme=nord') }]);
     expect(shell.fs.read('/home/dandrok/.config/site.conf')).toContain('theme=nord');
+  });
+
+  it('supports theme <name>, theme key=value, theme next, theme reset, and rejects unknown names', () => {
+    const shell = newShell();
+    expect(shell.exec('theme light').effects).toEqual([
+      { type: 'theme', config: expect.stringContaining('theme=light') },
+    ]);
+    expect(shell.exec('theme theme=amber').effects).toEqual([
+      { type: 'theme', config: expect.stringContaining('theme=amber') },
+    ]);
+    expect(shell.exec('theme next').effects).toEqual([
+      { type: 'theme', config: expect.stringContaining('theme=mono') },
+    ]);
+    expect(shell.exec('theme reset').effects).toEqual([{ type: 'reset' }]);
+    expect(shell.exec('theme bogus').code).toBe(2);
   });
 
   it('every palette is complete and readable', () => {
@@ -559,6 +633,16 @@ describe('doom', () => {
   it('is reachable from the shell', () => {
     const shell = newShell();
     expect(shell.exec('doom').effects).toEqual([{ type: 'play', game: 'doom' }]);
+    expect(shell.exec('doom --raycast').effects).toEqual([{ type: 'play', game: 'doom', mode: 'raycast' }]);
+  });
+
+  it('maps DOM keys to WASM Doom keycodes with optional WASD', () => {
+    expect(mapDoomKey({ key: 'ArrowUp' })).toBe(173);
+    expect(mapDoomKey({ key: 'Control' })).toBe(157);
+    expect(mapDoomKey({ key: ' ' })).toBe(32);
+    expect(mapDoomKey({ key: 'w' }, { wasd: true })).toBe(173);
+    expect(mapDoomKey({ key: 'w' }, { wasd: false })).toBe(119);
+    expect(mapDoomKey({ key: 'y' }, { wasd: true })).toBe(121);
   });
 });
 
@@ -872,5 +956,108 @@ describe('third review round', () => {
     expect(shell.exec('cp -z ~/f.txt ~/g.txt').code).toBe(1);
     expect(shell.exec('cp -r ~/f.txt ~/g.txt').code).toBe(0);
     expect(shell.fs.read('/home/dandrok/g.txt')).toBe('hi\n');
+  });
+});
+
+describe('command chaining, smart completion & open slugs', () => {
+  it('executes &&, ||, and ; respecting exit codes and quotes', () => {
+    const shell = newShell();
+    const chained = shell.exec('cd ~/writing && pwd');
+    expect(chained.code).toBe(0);
+    expect(chained.out.trim()).toBe('/home/dandrok/writing');
+
+    const shortCircuit = shell.exec('cat /nope && echo should-not-run');
+    expect(shortCircuit.code).toBe(1);
+    expect(shortCircuit.out).toBe('');
+
+    const fallback = shell.exec('cat /nope || echo recovered');
+    expect(fallback.code).toBe(0);
+    expect(fallback.out.trim()).toBe('recovered');
+
+    const sequence = shell.exec('echo one; echo "two && three"');
+    expect(sequence.code).toBe(0);
+    expect(sequence.out).toBe('one\ntwo && three\n');
+  });
+
+  it('rejects malformed chains in parseCommandList', () => {
+    expect(() => parseCommandList('echo hi &&')).toThrow(ParseError);
+    expect(() => parseCommandList('&& echo hi')).toThrow(ParseError);
+    expect(parseCommandList('echo hi;')).toHaveLength(1);
+  });
+
+  it('provides context-aware tab completion and longestCommonPrefix', () => {
+    const shell = newShell();
+    expect(shell.complete('help gr')).toEqual(['grep']);
+    expect(shell.complete('theme n')).toEqual(['next', 'nord']);
+    expect(shell.complete('open pomo')).toEqual(['pomo-doro-tui']);
+    expect(shell.complete('cd ~/writing && gr')).toEqual(['grep']);
+    expect(longestCommonPrefix(['react-hooks.md', 'react-state.md'])).toBe('react-');
+  });
+
+  it('opens an article by slug from any directory', () => {
+    const shell = newShell();
+    const res = shell.exec('open pomo-doro-tui');
+    expect(res.code).toBe(0);
+    expect(res.effects).toEqual([{ type: 'navigate', url: '/pomo-doro-tui/' }]);
+    expect(shell.exec('open README.md').code).toBe(2);
+  });
+
+  it('groups commands by category in help output', () => {
+    const out = newShell().exec('help').out;
+    expect(out).toContain('navigate & read');
+    expect(out).toContain('shell & theme');
+  });
+
+  it('orders output and effects per command group and halts after an executed exit', () => {
+    const shell = newShell();
+    const cleared = shell.exec('clear; echo visible');
+    expect(cleared.steps).toEqual([
+      { out: '', err: '', effects: [{ type: 'clear' }] },
+      { out: 'visible\n', err: '', effects: [] },
+    ]);
+
+    const exited = shell.exec('exit; echo after-exit');
+    expect(exited.out).toBe('');
+    expect(exited.effects).toEqual([{ type: 'exit' }]);
+
+    const skippedExit = shell.exec('cat /nope && exit; echo survived');
+    expect(skippedExit.out).toBe('survived\n');
+    expect(skippedExit.effects).toEqual([]);
+  });
+
+  it('applies reset synchronously before chained theme next', () => {
+    const shell = newShell();
+    const res = shell.exec('theme nord; theme reset; theme next');
+    expect(res.effects).toEqual([
+      { type: 'theme', config: expect.stringContaining('theme=nord') },
+      { type: 'reset' },
+      { type: 'theme', config: expect.stringContaining('theme=amber') },
+    ]);
+  });
+
+  it('updates THEME and PROMPT synchronously for theme assignments and source', () => {
+    const shell = newShell();
+    const promptRes = shell.exec('theme prompt="> "; echo $PROMPT');
+    expect(promptRes.out).toContain('> ');
+    expect(shell.env.PROMPT).toBe('> ');
+
+    shell.fs.writeFile('/home/dandrok/custom.conf', 'theme=nord\nprompt=custom$ \n');
+    const sourced = shell.exec('source ~/custom.conf; echo $THEME; env');
+    expect(sourced.out).toContain('\nnord\n');
+    expect(sourced.out).toContain('THEME=nord');
+    expect(sourced.out).toContain('PROMPT=custom$ ');
+    expect(shell.env.THEME).toBe('nord');
+    expect(shell.env.PROMPT).toBe('custom$ ');
+
+    shell.exec('theme next');
+    expect(shell.env.THEME).toBe('matrix');
+  });
+
+  it('finds token suffix boundaries across operators, quotes, and escapes', () => {
+    expect(tokenSuffixLength('cd ~/wri', ';pwd')).toBe(0);
+    expect(tokenSuffixLength('cd ~/wri', 'ting;pwd')).toBe(4);
+    expect(tokenSuffixLength('cat a', '&&pwd')).toBe(0);
+    expect(tokenSuffixLength('cat "my', ' file";pwd')).toBe(6);
+    expect(tokenSuffixLength('cat my\\', ' file;pwd')).toBe(5);
   });
 });
