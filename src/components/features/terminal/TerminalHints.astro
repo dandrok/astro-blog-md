@@ -140,7 +140,7 @@ const CHIPS = ['ls ~/writing', 'cat about.md', 'doom', 'help'] as const;
       visibility 0ms linear 270ms;
   }
   .suggest-dock.is-unpinned:not(.is-suppressed):hover .suggest,
-  .suggest-dock.is-unpinned:focus-within .suggest,
+  .suggest-dock.is-unpinned:has(.suggest:focus-within) .suggest,
   .suggest-dock.is-unpinned.is-open .suggest {
     opacity: 1;
     visibility: visible;
@@ -152,7 +152,7 @@ const CHIPS = ['ls ~/writing', 'cat about.md', 'doom', 'help'] as const;
       visibility 0ms linear 0ms;
   }
   .suggest-dock.is-unpinned:not(.is-suppressed):hover .suggest-peek,
-  .suggest-dock.is-unpinned:focus-within .suggest-peek,
+  .suggest-dock.is-unpinned:has(.suggest:focus-within) .suggest-peek,
   .suggest-dock.is-unpinned.is-open .suggest-peek {
     opacity: 0;
     pointer-events: none;

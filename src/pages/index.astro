@@ -76,7 +76,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       import { Terminal } from '@xterm/xterm';
       import { FitAddon } from '@xterm/addon-fit';
       import '@xterm/xterm/css/xterm.css';
-      import { createShell, longestCommonPrefix, sliceActiveSegment, type PostSeed, type Effect } from '../lib/terminal';
+      import { createShell, longestCommonPrefix, sliceActiveSegment, tokenSuffixLength, type PostSeed, type Effect } from '../lib/terminal';
       import { THEME_NAMES, palette, parseConfig, themeForScheme, xtermTheme, type ThemeName } from '../lib/terminal/theme';
       import { cancelThemeTransition, transitionTheme, upsertThemeConfig } from '../lib/theme-fx';
       import { mountTerminalHints } from '../lib/terminal/hints';
@@ -290,6 +290,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
             }, 320);
             break;
           case 'edit':
+            stopActiveModes();
             // claim the prompt synchronously: the editor loads lazily, and a
             // prompt drawn in that gap would survive next to the real one
             editingPath = effect.path;
@@ -313,8 +314,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
               startTermAnim('donut');
             } else if (effect.mode === 'raycast') {
               startGame();
-            } else if (!wasmDoomActive) {
-              wasmDoomActive = true;
+            } else {
               void startWasmDoomOverlay();
             }
             break;
@@ -332,9 +332,12 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
 
       function submit(line: string) {
         const result = shell.exec(line);
-        if (result.out) write(result.out.endsWith('\n') ? result.out : result.out + '\n');
-        if (result.err) write(fg.error(result.err) + '\n');
-        for (const effect of result.effects) handleEffect(effect);
+        const steps = result.steps.length ? result.steps : [{ out: result.out, err: result.err, effects: result.effects }];
+        for (const step of steps) {
+          if (step.out) write(step.out.endsWith('\n') ? step.out : step.out + '\n');
+          if (step.err) write(fg.error(step.err) + '\n');
+          for (const effect of step.effects) handleEffect(effect);
+        }
       }
 
       // ---------------------------------------------------------------- editor
@@ -538,6 +541,8 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       let wasmDoomActive = false;
       let wasmDoomSeq = 0;
       let wasmDoomHandle: { stop: () => void; setWasd: (enabled: boolean) => void } | null = null;
+      let wasmDoomRunAbort: AbortController | null = null;
+      let wasmDoomUiAbort: AbortController | null = null;
       let wasmWasd = true;
       type TermAnim = {
         timer: number;
@@ -547,8 +552,14 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       };
       let termAnim: TermAnim | null = null;
 
+      function stopActiveModes() {
+        if (termAnim) stopTermAnim(false);
+        if (game) stopGame(false);
+        if (wasmDoomActive) cancelWasmDoom(false);
+      }
+
       function startTermAnim(kind: 'matrix' | 'donut') {
-        if (termAnim) stopTermAnim();
+        stopActiveModes();
         const p = palette(activeTheme);
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
         term.write('\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H');
@@ -595,12 +606,12 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         };
       }
 
-      function stopTermAnim() {
+      function stopTermAnim(renderAfter = true) {
         if (!termAnim) return;
         if (termAnim.timer) window.clearInterval(termAnim.timer);
         termAnim = null;
         term.write('\x1b[0m\x1b[?25h\x1b[?1049l');
-        renderPrompt();
+        if (renderAfter) renderPrompt();
       }
 
       function drawGame() {
@@ -609,6 +620,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
       }
 
       function startGame() {
+        stopActiveModes();
         game = createGame({
           cols: term.cols,
           rows: term.rows,
@@ -618,24 +630,38 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         drawGame();
       }
 
-      function stopGame() {
+      function stopGame(renderAfter = true) {
         game = null;
         term.write('\x1b[0m\x1b[?25h\x1b[2J\x1b[H');
-        renderPrompt();
+        if (renderAfter) renderPrompt();
       }
 
-      function closeWasmDoomOverlay() {
+      function closeWasmDoomOverlay(renderAfter = true) {
         const layer = document.getElementById('doom-layer');
         layer?.classList.remove('on');
         layer?.setAttribute('aria-hidden', 'true');
         wasmDoomActive = false;
         wasmDoomHandle = null;
+        wasmDoomRunAbort = null;
+        wasmDoomUiAbort = null;
         term.focus();
         fit.fit();
-        renderPrompt();
+        if (renderAfter) renderPrompt();
+      }
+
+      function cancelWasmDoom(renderAfter = true) {
+        if (!wasmDoomActive) return;
+        wasmDoomSeq++;
+        wasmDoomRunAbort?.abort();
+        wasmDoomUiAbort?.abort();
+        wasmDoomHandle?.stop();
+        closeWasmDoomOverlay(renderAfter);
       }
 
       async function startWasmDoomOverlay() {
+        if (wasmDoomActive) return;
+        stopActiveModes();
+        wasmDoomActive = true;
         const seq = ++wasmDoomSeq;
         const layer = document.getElementById('doom-layer');
         const canvas = document.getElementById('doom-canvas');
@@ -649,6 +675,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         }
 
         const runAbort = new AbortController();
+        wasmDoomRunAbort = runAbort;
         layer.classList.add('on');
         layer.setAttribute('aria-hidden', 'false');
         layer.focus();
@@ -656,6 +683,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         if (wasdBtn) wasdBtn.textContent = `wasd: ${wasmWasd ? 'on' : 'off'}`;
 
         const uiAbort = new AbortController();
+        wasmDoomUiAbort = uiAbort;
         wasdBtn?.addEventListener(
           'click',
           () => {
@@ -672,10 +700,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
             if (wasmDoomHandle) {
               wasmDoomHandle.stop();
             } else {
-              wasmDoomSeq++;
-              runAbort.abort();
-              uiAbort.abort();
-              closeWasmDoomOverlay();
+              cancelWasmDoom(true);
             }
           },
           { signal: uiAbort.signal },
@@ -880,7 +905,7 @@ const data = JSON.stringify(posts).replace(/</g, '\\u003c');
         const activeSegment = sliceActiveSegment(before);
         const token = activeSegment.match(/(\S*)$/)?.[1] ?? '';
         const head = before.slice(0, before.length - token.length);
-        const suffixLen = after.match(/^(\S*)/)?.[1].length ?? 0;
+        const suffixLen = tokenSuffixLength(before, after);
         const restAfter = after.slice(suffixLen);
         const hits = shell.complete(before);
 

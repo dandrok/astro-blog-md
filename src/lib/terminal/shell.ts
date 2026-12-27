@@ -53,12 +53,19 @@ export type Command = {
   run(ctx: Ctx): CmdResult;
 };
 
+export type ExecStep = {
+  out: string;
+  err: string;
+  effects: Effect[];
+};
+
 export type ExecResult = {
   out: string;
   err: string;
   code: number;
   cwd: string;
   effects: Effect[];
+  steps: ExecStep[];
 };
 
 const HISTORY_KEY = 'dotfile.history.v1';
@@ -175,7 +182,7 @@ export class Shell {
   }
 
   exec(line: string): ExecResult {
-    const result: ExecResult = { out: '', err: '', code: 0, cwd: this.cwd, effects: [] };
+    const result: ExecResult = { out: '', err: '', code: 0, cwd: this.cwd, effects: [], steps: [] };
     const trimmed = line.trim();
     if (!trimmed) return result;
 
@@ -193,12 +200,15 @@ export class Shell {
     for (const group of groups) {
       if (group.op === '&&' && result.code !== 0) continue;
       if (group.op === '||' && result.code === 0) continue;
-      this.execPipeline(group.pipeline, result);
+      const step: ExecStep = { out: '', err: '', effects: [] };
+      this.execPipeline(group.pipeline, result, step);
+      result.steps.push(step);
+      if (step.effects.some((effect) => effect.type === 'exit')) break;
     }
     return result;
   }
 
-  private execPipeline(parsed: ParsedLine, result: ExecResult): void {
+  private execPipeline(parsed: ParsedLine, result: ExecResult, step: ExecStep): void {
     let stdin = '';
     for (let index = 0; index < parsed.segments.length; index++) {
       const segment = parsed.segments[index];
@@ -211,6 +221,7 @@ export class Shell {
       const blocked = this.redirectProblem(segment, redirectPath);
       if (blocked) {
         result.err += (result.err ? '\n' : '') + blocked;
+        step.err += (step.err ? '\n' : '') + blocked;
         // The stage never runs, so nothing flows downstream — but the rest of
         // the pipeline still does, and the last stage decides the status, like
         // a real shell (`echo hi > /nope/x | cat` still runs `cat`).
@@ -225,14 +236,20 @@ export class Shell {
         stdin,
         index > 0 || Boolean(segment.stdin),
       );
-      if (outcome.effect) result.effects.push(outcome.effect);
+      if (outcome.effect) {
+        result.effects.push(outcome.effect);
+        step.effects.push(outcome.effect);
+      }
       if (outcome.cwd && outcome.cwd !== this.cwd) {
         this.env.OLDPWD = this.cwd;
         this.cwd = outcome.cwd;
         this.env.PWD = outcome.cwd;
         result.cwd = outcome.cwd;
       }
-      if (outcome.err) result.err += (result.err ? '\n' : '') + outcome.err;
+      if (outcome.err) {
+        result.err += (result.err ? '\n' : '') + outcome.err;
+        step.err += (step.err ? '\n' : '') + outcome.err;
+      }
 
       // every stage runs, like a real shell: the status is the last stage's,
       // and output that went to a file is not piped onward
@@ -243,12 +260,16 @@ export class Shell {
           ? this.fs.appendFile(redirectPath, outcome.out ?? '')
           : this.fs.writeFile(redirectPath, outcome.out ?? '');
         if (!written.ok) {
-          result.err += (result.err ? '\n' : '') + (written.error ?? 'redirection failed');
+          const msg = written.error ?? 'redirection failed';
+          result.err += (result.err ? '\n' : '') + msg;
+          step.err += (step.err ? '\n' : '') + msg;
           stageCode = 1;
         }
       } else if (isLast) {
         // a pipeline only prints the last stage, like a real shell
-        result.out += outcome.out ?? '';
+        const text = outcome.out ?? '';
+        result.out += text;
+        step.out += text;
       }
 
       result.code = stageCode;
@@ -439,6 +460,59 @@ export function sliceActiveSegment(input: string): string {
     }
   }
   return input.slice(lastBreak);
+}
+
+/**
+ * Length of the active token suffix inside `after` (immediately following the
+ * caret), respecting quotes, escapes, and shell command/redirect operators.
+ */
+export function tokenSuffixLength(before: string, after: string): number {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  const active = sliceActiveSegment(before);
+  for (let i = 0; i < active.length; i++) {
+    const ch = active[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') escaped = true;
+      continue;
+    }
+    if (ch === '\\') escaped = true;
+    else if (ch === '"' || ch === "'") quote = ch;
+  }
+
+  let i = 0;
+  while (i < after.length) {
+    const ch = after[i];
+    if (escaped) {
+      escaped = false;
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') escaped = true;
+      i++;
+      continue;
+    }
+    if (/\s/.test(ch) || ch === ';' || ch === '|' || ch === '&' || ch === '>' || ch === '<') {
+      break;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
+    i++;
+  }
+  return i;
 }
 
 /** Longest shared prefix across completion candidates. */

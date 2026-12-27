@@ -144,7 +144,7 @@ export function createShell(opts: {
 }
 
 export { FileSystem, Shell };
-export { longestCommonPrefix, sliceActiveSegment } from './shell';
+export { longestCommonPrefix, sliceActiveSegment, tokenSuffixLength } from './shell';
 export { slugify } from './slug';
-export type { Command, CmdResult, Ctx, Effect, Env } from './shell';
+export type { Command, CmdResult, Ctx, Effect, Env, ExecResult, ExecStep } from './shell';
 export type { Node, SeedEntry } from './fs';

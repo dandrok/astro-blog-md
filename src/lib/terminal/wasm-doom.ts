@@ -129,7 +129,7 @@ export async function startWasmDoom(opts: {
     heldKeys.clear();
   };
 
-  const stop = () => {
+  const stop = (notifyExit = true) => {
     if (stopped) return;
     stopped = true;
     if (rafId) {
@@ -138,17 +138,17 @@ export async function startWasmDoom(opts: {
     }
     releaseAll();
     controller.abort();
-    opts.onExit();
+    if (notifyExit) opts.onExit();
   };
 
-  opts.signal?.addEventListener('abort', stop, { once: true, signal });
+  opts.signal?.addEventListener('abort', () => stop(true), { once: true, signal });
   if (opts.signal?.aborted) {
-    stop();
-    return { stop, setWasd: () => {} };
+    stop(true);
+    return { stop: () => stop(true), setWasd: () => {} };
   }
 
   const handle: WasmDoomHandle = {
-    stop,
+    stop: () => stop(true),
     setWasd: (enabled: boolean) => {
       releaseAll();
       wasdEnabled = enabled;
@@ -243,7 +243,7 @@ export async function startWasmDoom(opts: {
     return handle;
   } catch (error) {
     if (!stopped) {
-      stop();
+      stop(false);
       throw error;
     }
     return handle;

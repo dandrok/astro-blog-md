@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { tokenize, parseLine, parseCommandList, parseFlags, FlagError, ParseError } from '../../lib/terminal/args';
 import { FileSystem, normalize } from '../../lib/terminal/fs';
 import { renderMarkdown } from '../../lib/terminal/format';
-import { createShell, longestCommonPrefix, slugify } from '../../lib/terminal';
+import { createShell, longestCommonPrefix, slugify, tokenSuffixLength } from '../../lib/terminal';
 import { actionFor, applyAction, createGame, render as renderGame } from '../../lib/terminal/doom';
 import { mapDoomKey } from '../../lib/terminal/wasm-doom';
 import {
@@ -1006,5 +1006,40 @@ describe('command chaining, smart completion & open slugs', () => {
     const out = newShell().exec('help').out;
     expect(out).toContain('navigate & read');
     expect(out).toContain('shell & theme');
+  });
+
+  it('orders output and effects per command group and halts after an executed exit', () => {
+    const shell = newShell();
+    const cleared = shell.exec('clear; echo visible');
+    expect(cleared.steps).toEqual([
+      { out: '', err: '', effects: [{ type: 'clear' }] },
+      { out: 'visible\n', err: '', effects: [] },
+    ]);
+
+    const exited = shell.exec('exit; echo after-exit');
+    expect(exited.out).toBe('');
+    expect(exited.effects).toEqual([{ type: 'exit' }]);
+
+    const skippedExit = shell.exec('cat /nope && exit; echo survived');
+    expect(skippedExit.out).toBe('survived\n');
+    expect(skippedExit.effects).toEqual([]);
+  });
+
+  it('applies reset synchronously before chained theme next', () => {
+    const shell = newShell();
+    const res = shell.exec('theme nord; theme reset; theme next');
+    expect(res.effects).toEqual([
+      { type: 'theme', config: expect.stringContaining('theme=nord') },
+      { type: 'reset' },
+      { type: 'theme', config: expect.stringContaining('theme=amber') },
+    ]);
+  });
+
+  it('finds token suffix boundaries across operators, quotes, and escapes', () => {
+    expect(tokenSuffixLength('cd ~/wri', ';pwd')).toBe(0);
+    expect(tokenSuffixLength('cd ~/wri', 'ting;pwd')).toBe(4);
+    expect(tokenSuffixLength('cat a', '&&pwd')).toBe(0);
+    expect(tokenSuffixLength('cat "my', ' file";pwd')).toBe(6);
+    expect(tokenSuffixLength('cat my\\', ' file;pwd')).toBe(5);
   });
 });

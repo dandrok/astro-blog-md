@@ -39,11 +39,12 @@ export const THEME_STORAGE_KEY = 'dotfile.theme.v1';
     const stored = localStorage.getItem(key);
     const saved = stored && names.includes(stored) ? stored : null;
     stamp(saved || (light.matches ? 'light' : 'matrix'));
-    if (!saved) {
-      light.addEventListener('change', (event) => {
-        if (!localStorage.getItem(key)) stamp(event.matches ? 'light' : 'matrix');
-      });
-    }
+    light.addEventListener('change', (event) => {
+      const current = localStorage.getItem(key);
+      if (!current || !names.includes(current)) {
+        stamp(event.matches ? 'light' : 'matrix');
+      }
+    });
   } catch {
     stamp('matrix');
   }

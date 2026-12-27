@@ -1,10 +1,17 @@
 /** Session commands: help man clear history export env echo which exit reset theme date uname whoami neofetch. */
 
 import { columns, humanSize, fg, style, table } from '../format';
-import { THEMES, THEME_NAMES, parseConfig } from '../theme';
+import { THEMES, THEME_NAMES, parseConfig, themeForScheme, type ThemeName } from '../theme';
 import type { CmdResult, Command, Ctx } from '../shell';
 
 const CONFIG_PATH = '/home/dandrok/.config/site.conf';
+
+function osPreferredTheme(): ThemeName {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return themeForScheme(window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  }
+  return 'matrix';
+}
 
 const HELP_GROUPS: { label: string; names: string[] }[] = [
   { label: 'navigate & read', names: ['ls', 'cd', 'pwd', 'tree', 'cat', 'bat', 'head', 'tail', 'less', 'open'] },
@@ -301,7 +308,11 @@ export const theme: Command = {
       return applyAssignment(`theme=${next}`);
     }
     if (sub === 'reset') {
-      delete ctx.env.THEME;
+      const autoTheme = osPreferredTheme();
+      ctx.env.THEME = autoTheme;
+      const lines = config.split('\n').filter(Boolean).filter((line) => !line.startsWith('theme='));
+      lines.push(`theme=${autoTheme}`);
+      ctx.fs.writeFile(CONFIG_PATH, lines.join('\n') + '\n');
       return { out: fg.dim('theme reset to OS preference') + '\n', effect: { type: 'reset' } };
     }
     if ((THEME_NAMES as string[]).includes(sub)) {

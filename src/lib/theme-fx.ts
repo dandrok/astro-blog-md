@@ -104,14 +104,14 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
 
   const isOpen = () => themeMenu instanceof HTMLElement && !themeMenu.hidden;
 
-  const setOpen = (open: boolean) => {
+  const setOpen = (open: boolean, restoreFocus = true) => {
     if (!(themeMenu instanceof HTMLElement) || !(themeBtn instanceof HTMLButtonElement)) return;
     themeMenu.hidden = !open;
     themeBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
       const active = options.find((opt) => opt.classList.contains('is-active')) ?? options[0];
       active?.focus();
-    } else if (document.activeElement && themeMenu.contains(document.activeElement)) {
+    } else if (restoreFocus && document.activeElement && themeMenu.contains(document.activeElement)) {
       themeBtn.focus();
     }
   };
@@ -197,11 +197,20 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
 
   const onDocumentClick = (event: Event) => {
     if (!isOpen() || !(event.target instanceof Node)) return;
-    if (!picker?.contains(event.target)) setOpen(false);
+    if (!picker?.contains(event.target)) setOpen(false, false);
+  };
+
+  const onFocusIn = (event: FocusEvent) => {
+    if (!isOpen() || !(event.target instanceof Node)) return;
+    if (!picker?.contains(event.target)) setOpen(false, false);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isOpen()) return;
+    if (event.key === 'Tab') {
+      setOpen(false, false);
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       setOpen(false);
@@ -234,6 +243,7 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
   themeBtn?.addEventListener('click', onThemeBtnClick);
   themeMenu?.addEventListener('click', onMenuClick);
   document.addEventListener('click', onDocumentClick);
+  document.addEventListener('focusin', onFocusIn);
   document.addEventListener('keydown', onKeyDown);
   window.addEventListener('dotfile:theme-change', syncLabel);
 
@@ -244,6 +254,7 @@ export function mountThemeControls(grid: GridTrailHandle, scrambler: Scrambler):
     themeBtn?.removeEventListener('click', onThemeBtnClick);
     themeMenu?.removeEventListener('click', onMenuClick);
     document.removeEventListener('click', onDocumentClick);
+    document.removeEventListener('focusin', onFocusIn);
     document.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('dotfile:theme-change', syncLabel);
   };
